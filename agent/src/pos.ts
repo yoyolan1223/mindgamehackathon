@@ -67,7 +67,19 @@ export interface ChannelSlice {
   commissionRate: number;
 }
 
+export interface Restaurant {
+  name: string;
+  nameLocal?: string;
+  cuisine: string;
+  /** 用來推導管轄地 —— 加州與紐約的工時規則實質不同 */
+  city: string;
+  seats: number;
+  headcount: number;
+}
+
 export interface PosAdapter {
+  /** 店的基本資料。管轄地由 city 推導。 */
+  getRestaurant(storeId: string): Promise<Restaurant>;
   /** 分時段客數與淨營收 */
   getSalesBuckets(storeId: string, from: string, to: string): Promise<Bucket[]>;
   /** 品項銷量與成本 */
@@ -101,6 +113,11 @@ export interface PosAdapter {
 const seeded = (n: number) => (Math.sin(n * 12.9898) * 43758.5453) % 1;
 
 export class MockPos implements PosAdapter {
+  async getRestaurant(): Promise<Restaurant> {
+    return { name: 'Demo Sichuan SV', nameLocal: '矽谷示範川菜館', cuisine: 'Asian',
+             city: 'Sunnyvale, CA', seats: 62, headcount: 11 };
+  }
+
   async getSalesBuckets(_s: string, from: string, to: string) {
     const out: Bucket[] = [];
     const start = new Date(from);
@@ -211,6 +228,7 @@ export class MockPos implements PosAdapter {
  */
 export class HttpPos implements PosAdapter {
   constructor(private cfg: { baseUrl: string; token: string }) {}
+  getRestaurant(s: string) { return this.get<Restaurant>('/v1/restaurant', { store: s }); }
   private async get<T>(path: string, q: Record<string, string> = {}): Promise<T> {
     const u = new URL(path, this.cfg.baseUrl);
     Object.entries(q).forEach(([k, v]) => u.searchParams.set(k, v));

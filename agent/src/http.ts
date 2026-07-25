@@ -14,6 +14,7 @@
  *   X-Request-Id: <uuid>                  選填，會回寫到錯誤與日誌
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import {
   CONTRACT_VERSION, InvokeRequest, FeedbackRequest, ServiceError,
@@ -71,6 +72,13 @@ export function createHttpApi(service: BrainService) {
     const path = url.pathname.replace(/\/+$/, '') || '/';
 
     try {
+      // Operator console（靜態頁；它自己會向使用者要 service key）
+      if ((path === '/' || path === '/console') && req.method === 'GET') {
+        const html = await readFile(new URL('../public/console.html', import.meta.url), 'utf8');
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        return void res.end(html);
+      }
+
       if (path === '/v1/health') {
         return send(res, 200, { status: 'ok', contract_version: CONTRACT_VERSION }, reqId);
       }
@@ -93,6 +101,12 @@ export function createHttpApi(service: BrainService) {
 
       if (path === '/v1/catalog' && req.method === 'GET') {
         return send(res, 200, service.catalog(key), reqId);
+      }
+
+      const snapMatch = path.match(/^\/v1\/stores\/([\w-]+)\/snapshot$/);
+      if (snapMatch && req.method === 'GET') {
+        const days = Number(url.searchParams.get('days') ?? 14);
+        return send(res, 200, await service.snapshot(key, snapMatch[1]!, days), reqId);
       }
 
       if (path === '/v1/invoke' && req.method === 'POST') {

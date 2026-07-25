@@ -203,6 +203,48 @@ export const CatalogResponse = z.object({
 });
 
 // ─────────────────────────────────────────────────────────────
+// Snapshot —— 唯讀的店況摘要。給整合方畫儀表板用，不需要跑 agent。
+// ─────────────────────────────────────────────────────────────
+
+export const SnapshotResponse = z.object({
+  contract_version: z.string(),
+  store: z.object({
+    id: z.string(), name: z.string(), name_local: z.string().optional(),
+    city: z.string(), seats: z.number(), headcount: z.number(),
+    /** 工時規則因州而異 —— 前端要顯示這個，讓使用者知道依哪一套判 */
+    jurisdiction: z.enum(['CA', 'NY']), jurisdiction_label: z.string(),
+  }),
+  window: z.object({ from: z.string(), to: z.string(), days: z.number() }),
+  sales: z.object({
+    covers: z.number(), net: z.number(),
+    avg_check: z.number(), busiest_hour: z.string().nullable(),
+  }),
+  kitchen: z.object({
+    median_prep_minutes: z.number(),
+    /** 中位出餐時間超過門檻的時段 —— 加前場人力無效的訊號 */
+    over_threshold_hours: z.number(), threshold_minutes: z.number(),
+  }),
+  channels: z.array(z.object({
+    channel: z.string(), net: z.number(), orders: z.number(),
+    commission_rate: z.number(), net_after_commission: z.number(),
+  })),
+  channel_leakage: z.number(),
+  compliance: z.object({
+    blocked: z.boolean(), block_count: z.number(), warn_count: z.number(),
+    estimated_cost: z.number(),
+    top_codes: z.array(z.object({ code: z.string(), count: z.number(), severity: z.string() })),
+  }),
+  inventory_below_reorder: z.array(z.object({ name: z.string(), on_hand: z.number(), unit: z.string(), threshold: z.number() })),
+  feedback: z.object({
+    total: z.number(), negative: z.number(),
+    /** 抱怨群聚是營收下滑的領先指標，早 2–4 週出現 */
+    recent_negative: z.array(z.object({ at: z.string(), channel: z.string(), rating: z.number(), text: z.string() })),
+  }),
+  /** 平台沒提供、因此 agent 判斷力受限的欄位 */
+  integration_gaps: z.array(z.object({ field: z.string(), impact: z.string() })),
+});
+
+// ─────────────────────────────────────────────────────────────
 // 錯誤 —— 有型別的錯誤碼，呼叫端可據以分支
 // ─────────────────────────────────────────────────────────────
 

@@ -11,33 +11,41 @@
 import { BrainService, MemoryRunStore, type ServiceKey } from './service.js';
 import { createHttpApi } from './http.js';
 import { MockPos } from './pos.js';
+import { SimrestoPos } from './simresto.js';
 
 const PORT = Number(process.env.PORT ?? 5178);
+const STORE_ID = process.env.STORE_ID ?? 'golden-wok';
+
+/**
+ * 預設接真實的 simresto（brief §1：只走 HTTP、不共用 DB）。
+ * 設 USE_MOCK=1 可退回內建 mock，方便在沒起 simresto 時測契約。
+ */
+const pos = process.env.USE_MOCK === '1' ? new MockPos() : new SimrestoPos();
 
 // ⚠ demo 用。正式環境從 secret store 讀，並且一個整合方一把 key。
 const KEYS: ServiceKey[] = [
   {
     key: process.env.BRAIN_KEY_POS ?? 'demo_pos_key',
     caller: 'menusifu-pos',
-    stores: ['demo-sv-001'], // 明確列出，不要用 '*'
+    stores: [STORE_ID], // 明確列出，不要用 '*'
     canWrite: true,
   },
   {
     key: process.env.BRAIN_KEY_READONLY ?? 'demo_readonly_key',
     caller: 'partner-dashboard',
-    stores: ['demo-sv-001'],
+    stores: [STORE_ID],
     canWrite: false, // 即使請求帶 allow_writes 也會被 403
   },
 ];
 
 const service = new BrainService({
-  pos: new MockPos(),
+  pos,
   keys: KEYS,
   runs: new MemoryRunStore(),
   xtraceApiKey: process.env.XTRACE_API_KEY,
   storeGroups: {
     // 由 .store.json 或你的 DB 提供；group id 是存取邊界，當機密處理
-    'demo-sv-001': process.env.STORE_GROUP_DEMO ?? '',
+    [STORE_ID]: process.env.STORE_GROUP_ID ?? '',
   },
   onWebhook: async (event, payload) => {
     // 正式環境：帶簽章 POST 到整合方登記的 URL
@@ -49,7 +57,10 @@ createHttpApi(service).listen(PORT, () => {
   console.log(`\n▸ MenuSifu Decision Brain API  http://localhost:${PORT}`);
   console.log(`  HTTP   GET  /v1/catalog · POST /v1/invoke · POST /v1/feedback`);
   console.log(`  MCP    POST /mcp`);
-  console.log(`  Spec   GET  /v1/openapi.json\n`);
+  console.log(`  Snap   GET  /v1/stores/${STORE_ID}/snapshot`);
+  console.log(`  Spec   GET  /v1/openapi.json`);
+  console.log(`  UI     GET  /            (operator console)\n`);
+  console.log(`  POS    ${process.env.USE_MOCK === '1' ? 'MockPos（內建假資料）' : `simresto @ ${process.env.SIMRESTO_BASE_URL ?? 'http://127.0.0.1:8000'}`}\n`);
   if (!process.env.ANTHROPIC_API_KEY) {
     console.log('  ⚠ 缺 ANTHROPIC_API_KEY —— /v1/invoke 會回 upstream_model_error');
     console.log('    契約、授權、冪等、MCP 交握不受影響，可以先測。\n');

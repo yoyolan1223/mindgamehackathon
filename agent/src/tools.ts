@@ -13,7 +13,7 @@
 import { tool } from 'ai';
 import { z } from 'zod';
 import type { PosAdapter, Shift } from './pos.js';
-import { checkSchedule, auditActuals, summarize, isBlocked } from './compliance.js';
+import { checkSchedule, auditActuals, summarize, isBlocked, type Jurisdiction } from './compliance.js';
 
 const StoreArg = z.object({ store: z.string().describe('店代號，穩定識別符') });
 const Range = StoreArg.extend({
@@ -21,7 +21,7 @@ const Range = StoreArg.extend({
   to: z.string().describe('ISO 結束時間'),
 });
 
-export function buildPosTools(pos: PosAdapter) {
+export function buildPosTools(pos: PosAdapter, jurisdiction: Jurisdiction) {
   return {
     // ── 讀取 ────────────────────────────────────────────────
     get_sales_buckets: tool({
@@ -42,7 +42,7 @@ export function buildPosTools(pos: PosAdapter) {
       execute: async ({ store, from, to }) => {
         const actuals = await pos.getLaborActuals(store, from, to);
         // 讀的時候就順手體檢 —— 漏給休息一旦發生無法補救，越早知道越好
-        return { actuals, complianceAudit: summarize(auditActuals(actuals)) };
+        return { actuals, complianceAudit: summarize(auditActuals(actuals, jurisdiction), jurisdiction) };
       },
     }),
 
@@ -98,7 +98,7 @@ export function buildPosTools(pos: PosAdapter) {
           }),
         ),
       }),
-      execute: async ({ shifts }) => summarize(checkSchedule(shifts as Shift[])),
+      execute: async ({ shifts }) => summarize(checkSchedule(shifts as Shift[], jurisdiction), jurisdiction),
     }),
 
     // ── 寫入（閘門在工具內部，繞不過） ──────────────────────
@@ -118,19 +118,19 @@ export function buildPosTools(pos: PosAdapter) {
         ),
       }),
       execute: async ({ store, weekStart, shifts }) => {
-        const violations = checkSchedule(shifts as Shift[]);
+        const violations = checkSchedule(shifts as Shift[], jurisdiction);
         if (isBlocked(violations)) {
           // 閘門在這裡，不在 prompt 裡 —— 模型無法繞過
           return {
             ok: false,
             refused: true,
             reason: 'compliance_block',
-            ...summarize(violations),
+            ...summarize(violations, jurisdiction),
             hint: '修正 block 級違規後再送。不要重試同一份班表。',
           };
         }
         const res = await pos.publishSchedule(store, weekStart, shifts as Shift[]);
-        return { ...res, ...summarize(violations) };
+        return { ...res, ...summarize(violations, jurisdiction) };
       },
     }),
 

@@ -21,6 +21,7 @@ import { anthropic } from '@ai-sdk/anthropic';
 import { MemoryClient } from '@xtraceai/memory';
 import { withDirectiveRecall } from '@xtraceai/memory/ai-sdk';
 import { buildPosTools } from './tools.js';
+import { inferJurisdiction, type Jurisdiction } from './compliance.js';
 import { getAgent } from './agents.js';
 import { storeNamespace, APP, type AppId } from './scope.js';
 import type { PosAdapter } from './pos.js';
@@ -80,6 +81,25 @@ const LOCALE_NAME: Record<string, string> = {
 export class AgentRuntime {
   private mem: MemoryClient;
 
+  /** 管轄地由店的城市推導，每店解析一次就快取 */
+  private jurisdictions = new Map<string, Jurisdiction>();
+
+  /** 判不出管轄地就直接失敗 —— 套錯州的規則比不檢查更危險。 */
+  private async jurisdictionFor(storeId: string): Promise<Jurisdiction> {
+    const hit = this.jurisdictions.get(storeId);
+    if (hit) return hit;
+    const r = await this.pos.getRestaurant(storeId);
+    const j = inferJurisdiction(r.city);
+    if (!j) {
+      throw new Error(
+        `無法從城市 "${r.city}" 推導管轄地。工時規則因州而異（加州每日加班 vs 紐約週加班），` +
+        `套錯會給出錯誤建議 —— 請在 compliance.ts 的 inferJurisdiction 補上這個地區。`,
+      );
+    }
+    this.jurisdictions.set(storeId, j);
+    return j;
+  }
+
   constructor(
     private pos: PosAdapter,
     apiKey = process.env.XTRACE_API_KEY,
@@ -97,7 +117,8 @@ export class AgentRuntime {
 
     // 只給這個 agent 該有的工具 —— 縮小工具面就是縮小出錯面。
     // 未授權寫入時直接移除寫入工具，模型看不到就無法呼叫。
-    const all = buildPosTools(this.pos);
+    const jurisdiction = await this.jurisdictionFor(o.storeId);
+    const all = buildPosTools(this.pos, jurisdiction);
     const granted = def.tools.filter(
       (t) => t in all && !(o.withoutWrites && WRITE_TOOLS.has(t)),
     );

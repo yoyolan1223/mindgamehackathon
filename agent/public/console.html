@@ -1,0 +1,652 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Decision Brain — Operator Console</title>
+<style>
+  /* ── Tokens ────────────────────────────────────────────────
+     Brand amber is taken from the MenuSifu mark. Semantic colours
+     are deliberately NOT amber, so "caution" never reads as brand. */
+  :root{
+    --brand:#FFB400; --brand-hover:#F0A600; --brand-ink:#8A5B00;
+    --brand-wash:#FFF6E2; --brand-edge:#F4D9A0;
+    --ink:#17130C; --ink-2:#5C5342; --ink-3:#8C8271;
+    --bg:#FAF6EE; --surface:#FFFFFF; --sunken:#F4EFE3;
+    --line:#E9DFCB; --line-strong:#D6C8AC;
+    --ok:#1F7A4D; --ok-wash:#E8F4EC;
+    --risk:#B4291F; --risk-wash:#FBECEA;
+    --caution:#8A6410; --caution-wash:#F7F0DC;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --r:10px; --r-sm:6px;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{
+      --brand:#FFC236; --brand-hover:#FFCF5C; --brand-ink:#FFC236;
+      --brand-wash:#2A2110; --brand-edge:#4A3A18;
+      --ink:#F2EBDC; --ink-2:#B3A992; --ink-3:#857C69;
+      --bg:#131009; --surface:#1D1810; --sunken:#171309;
+      --line:#332B1D; --line-strong:#463C28;
+      --ok:#5FBF8A; --ok-wash:#14261C;
+      --risk:#F0705F; --risk-wash:#2B1512;
+      --caution:#D9AE4E; --caution-wash:#292009;
+    }
+  }
+  :root[data-theme="dark"]{
+    --brand:#FFC236; --brand-hover:#FFCF5C; --brand-ink:#FFC236;
+    --brand-wash:#2A2110; --brand-edge:#4A3A18;
+    --ink:#F2EBDC; --ink-2:#B3A992; --ink-3:#857C69;
+    --bg:#131009; --surface:#1D1810; --sunken:#171309;
+    --line:#332B1D; --line-strong:#463C28;
+    --ok:#5FBF8A; --ok-wash:#14261C;
+    --risk:#F0705F; --risk-wash:#2B1512;
+    --caution:#D9AE4E; --caution-wash:#292009;
+  }
+  :root[data-theme="light"]{
+    --brand:#FFB400; --brand-hover:#F0A600; --brand-ink:#8A5B00;
+    --brand-wash:#FFF6E2; --brand-edge:#F4D9A0;
+    --ink:#17130C; --ink-2:#5C5342; --ink-3:#8C8271;
+    --bg:#FAF6EE; --surface:#FFFFFF; --sunken:#F4EFE3;
+    --line:#E9DFCB; --line-strong:#D6C8AC;
+    --ok:#1F7A4D; --ok-wash:#E8F4EC;
+    --risk:#B4291F; --risk-wash:#FBECEA;
+    --caution:#8A6410; --caution-wash:#F7F0DC;
+  }
+
+  *{box-sizing:border-box;min-width:0}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 var(--sans);
+       -webkit-font-smoothing:antialiased}
+  button,input,select,textarea{font:inherit;color:inherit}
+  :focus-visible{outline:2px solid var(--brand);outline-offset:2px;border-radius:4px}
+  @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+  /* ── Chrome ── */
+  .top{display:flex;align-items:center;gap:16px;padding:12px 20px;
+       background:var(--surface);border-bottom:1px solid var(--line);
+       position:sticky;top:0;z-index:20;flex-wrap:wrap}
+  .mark{width:28px;height:28px;border-radius:7px;background:var(--brand);
+        display:grid;place-items:center;flex:none}
+  .mark svg{width:19px;height:19px;display:block}
+  .wordmark{font-weight:650;letter-spacing:-.015em;font-size:15px;white-space:nowrap}
+  .wordmark span{color:var(--ink-3);font-weight:450}
+  .top .sp{flex:1}
+
+  .pill{font:11px/1 var(--mono);letter-spacing:.02em;padding:5px 9px;border-radius:99px;
+        border:1px solid var(--line-strong);color:var(--ink-2);white-space:nowrap;
+        display:inline-flex;align-items:center;gap:6px}
+  .pill.live{border-color:var(--ok);color:var(--ok);background:var(--ok-wash)}
+  .pill.down{border-color:var(--risk);color:var(--risk);background:var(--risk-wash)}
+  .pill.juris{border-color:var(--brand-edge);color:var(--brand-ink);background:var(--brand-wash)}
+  .dot{width:6px;height:6px;border-radius:99px;background:currentColor;flex:none}
+
+  .ghost{background:transparent;border:1px solid var(--line-strong);color:var(--ink-2);
+         padding:6px 11px;border-radius:var(--r-sm);cursor:pointer;font-size:12px}
+  .ghost:hover{border-color:var(--brand);color:var(--brand-ink)}
+
+  /* ── Shell ── */
+  .shell{display:grid;grid-template-columns:236px minmax(0,1fr);gap:0;min-height:calc(100vh - 53px)}
+  @media (max-width:900px){.shell{grid-template-columns:1fr}}
+
+  .rail{border-right:1px solid var(--line);background:var(--surface);padding:16px 12px;
+        display:flex;flex-direction:column;gap:4px}
+  @media (max-width:900px){.rail{border-right:0;border-bottom:1px solid var(--line)}}
+  .eyebrow{font:10px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;
+           color:var(--ink-3);padding:0 8px;margin:4px 0 8px}
+  .agent{display:flex;align-items:baseline;gap:8px;width:100%;text-align:left;
+         background:transparent;border:0;border-radius:var(--r-sm);padding:8px 9px;
+         cursor:pointer;position:relative}
+  .agent:hover{background:var(--sunken)}
+  .agent[aria-current="true"]{background:var(--brand-wash)}
+  .agent[aria-current="true"]::before{content:"";position:absolute;left:0;top:7px;bottom:7px;
+         width:3px;border-radius:99px;background:var(--brand)}
+  .agent .nm{font-weight:550;font-size:13px}
+  .agent .w{font:10px/1 var(--mono);color:var(--brand-ink);border:1px solid var(--brand-edge);
+            background:var(--brand-wash);padding:2px 4px;border-radius:3px}
+  .agent .pp{display:block;font-size:11.5px;color:var(--ink-3);margin-top:2px;line-height:1.4}
+
+  main{padding:20px;display:flex;flex-direction:column;gap:18px;max-width:1180px}
+
+  /* ── KPI tiles ── */
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:10px}
+  .tile{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);
+        padding:12px 14px;position:relative;overflow:hidden}
+  .tile .k{font:10px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)}
+  .tile .v{font:600 24px/1.15 var(--sans);letter-spacing:-.02em;margin-top:7px;
+           font-variant-numeric:tabular-nums}
+  .tile .s{font-size:11.5px;color:var(--ink-2);margin-top:4px}
+  .tile.flag{border-color:var(--risk);background:var(--risk-wash)}
+  .tile.flag .v{color:var(--risk)}
+  .tile.warnish{border-color:var(--caution);background:var(--caution-wash)}
+  .tile.warnish .v{color:var(--caution)}
+
+  /* ── Cards ── */
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+  .card>h2{margin:0;padding:12px 16px;font:11px/1 var(--mono);letter-spacing:.12em;
+           text-transform:uppercase;color:var(--ink-3);border-bottom:1px solid var(--line);
+           display:flex;align-items:center;gap:10px}
+  .card>h2 .sp{flex:1}
+  .body{padding:16px;display:flex;flex-direction:column;gap:14px}
+
+  label{display:block;font:10px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;
+        color:var(--ink-3);margin-bottom:6px}
+  input[type=text],textarea,select{width:100%;background:var(--sunken);border:1px solid var(--line);
+        border-radius:var(--r-sm);padding:9px 11px}
+  textarea{resize:vertical;min-height:66px;line-height:1.6}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+  .inline{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--ink-2)}
+  .inline input{width:auto}
+
+  .cta{background:var(--brand);border:1px solid var(--brand);color:#1B1200;font-weight:620;
+       padding:10px 18px;border-radius:var(--r-sm);cursor:pointer;letter-spacing:-.005em}
+  .cta:hover{background:var(--brand-hover);border-color:var(--brand-hover)}
+  .cta:disabled{opacity:.55;cursor:progress}
+  .actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+
+  /* ── Outcome banner ── */
+  .outcome{display:flex;gap:11px;padding:12px 14px;border-radius:var(--r);
+           border:1px solid var(--line);align-items:flex-start;font-size:13px}
+  .outcome b{display:block;margin-bottom:2px}
+  .outcome.ok{background:var(--ok-wash);border-color:var(--ok);color:var(--ok)}
+  .outcome.refused{background:var(--caution-wash);border-color:var(--caution);color:var(--caution)}
+  .outcome.partial{background:var(--brand-wash);border-color:var(--brand-edge);color:var(--brand-ink)}
+  .outcome.err{background:var(--risk-wash);border-color:var(--risk);color:var(--risk)}
+
+  .out{white-space:pre-wrap;font-size:14px;line-height:1.68}
+
+  /* ── Directives ── */
+  .dir{border:1px solid var(--line);border-left:3px solid var(--brand);
+       border-radius:0 var(--r-sm) var(--r-sm) 0;padding:11px 13px;background:var(--sunken)}
+  .dir .h{font:10px/1 var(--mono);letter-spacing:.1em;color:var(--brand-ink);margin-bottom:7px;
+          display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+  .dir .t{font-size:13px;line-height:1.6}
+  .untrusted{font-size:11.5px;color:var(--ink-3);display:flex;gap:7px;align-items:flex-start;
+             padding:9px 11px;border:1px dashed var(--line-strong);border-radius:var(--r-sm)}
+
+  /* ── Violations ── */
+  .vio{display:flex;gap:11px;padding:10px 12px;border-radius:var(--r-sm);
+       border:1px solid var(--line);align-items:flex-start;font-size:13px}
+  .vio.block{border-left:3px solid var(--risk);background:var(--risk-wash)}
+  .vio.warn{border-left:3px solid var(--caution);background:var(--caution-wash)}
+  .vio .code{font:10px/1.4 var(--mono);letter-spacing:.03em;color:var(--ink-2);flex:none;
+             min-width:150px}
+  .cost{font:11px/1 var(--mono);color:var(--ink-2);margin-left:auto;flex:none;
+        font-variant-numeric:tabular-nums}
+
+  /* ── Tables / misc ── */
+  .scroll{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{font:10px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);
+     text-align:left;padding:0 12px 8px;white-space:nowrap}
+  td{padding:8px 12px;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+  td.mono,th.num{font-family:var(--mono)}
+  th.num,td.num{text-align:right}
+
+  .gap{display:flex;gap:11px;font-size:12.5px;padding:9px 0;border-top:1px solid var(--line)}
+  .gap:first-of-type{border-top:0}
+  .gap code{font:11px/1.5 var(--mono);color:var(--risk);background:var(--risk-wash);
+            padding:2px 6px;border-radius:3px;flex:none;align-self:flex-start}
+
+  .empty{color:var(--ink-3);font-size:13px;padding:22px;text-align:center;
+         border:1px dashed var(--line-strong);border-radius:var(--r-sm)}
+  .quiet{font-size:11.5px;color:var(--ink-3);line-height:1.55}
+  details summary{cursor:pointer;font:11px/1 var(--mono);letter-spacing:.06em;color:var(--ink-3);
+                  padding:4px 0}
+  pre{font:11.5px/1.6 var(--mono);white-space:pre-wrap;color:var(--ink-2);background:var(--sunken);
+      padding:11px;border-radius:var(--r-sm);max-height:280px;overflow:auto;margin:9px 0 0}
+
+  /* ── Auth gate ── */
+  .gate{max-width:440px;margin:64px auto;padding:22px}
+  .gate .mark{width:36px;height:36px;border-radius:9px;margin-bottom:16px}
+  .gate .mark svg{width:24px;height:24px}
+  .gate h1{font-size:19px;margin:0 0 6px;letter-spacing:-.015em}
+  .gate p{color:var(--ink-2);font-size:13px;margin:0 0 18px}
+</style>
+</head>
+<body>
+
+<template id="markTpl">
+  <span class="mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none">
+    <circle cx="12" cy="12" r="9.2" stroke="#fff" stroke-width="1.9"/>
+    <path d="M7 15.4 12.1 9.9a2.4 2.4 0 0 1 3.5 3.3l-3.4 3.7" stroke="#fff"
+          stroke-width="2.1" stroke-linecap="round"/>
+    <path d="M9.6 6.9l2.3 2.2" stroke="#fff" stroke-width="2.1" stroke-linecap="round"/>
+  </svg></span>
+</template>
+
+<!-- Auth gate -->
+<section id="gate" class="gate card" hidden>
+  <div class="body">
+    <span class="mark" aria-hidden="true"></span>
+    <h1>Decision Brain</h1>
+    <p>Paste a service key to connect. Each integrating system gets its own key,
+       scoped to the stores it may read and whether it may write back.</p>
+    <label for="keyIn">Service key</label>
+    <input id="keyIn" type="text" placeholder="demo_pos_key" autocomplete="off" spellcheck="false">
+    <div class="actions" style="margin-top:14px">
+      <button class="cta" id="connect">Connect</button>
+      <span class="quiet" id="gateMsg"></span>
+    </div>
+    <p class="quiet" style="margin-top:16px">
+      Stored in this tab only (sessionStorage). Never written to disk.
+    </p>
+  </div>
+</section>
+
+<!-- App -->
+<div id="app" hidden>
+  <header class="top">
+    <span class="mark" aria-hidden="true"></span>
+    <span class="wordmark">Decision Brain <span>/ operator console</span></span>
+    <span class="pill juris" id="storePill">—</span>
+    <span class="sp"></span>
+    <span class="pill" id="posPill">—</span>
+    <span class="pill" id="healthPill"><span class="dot"></span> checking</span>
+    <button class="ghost" id="themeBtn">Theme</button>
+    <button class="ghost" id="signOut">Sign out</button>
+  </header>
+
+  <div class="shell">
+    <nav class="rail" id="rail" aria-label="Agents">
+      <div class="eyebrow">Agents</div>
+    </nav>
+
+    <main>
+      <section class="tiles" id="tiles"></section>
+
+      <section class="card">
+        <h2><span id="agentTitle">Agent</span><span class="sp"></span>
+            <span class="pill" id="agentTool">—</span></h2>
+        <div class="body">
+          <div>
+            <label for="ask">Request</label>
+            <textarea id="ask" placeholder="How many front-of-house staff should I schedule for Friday dinner?"></textarea>
+          </div>
+          <div class="row">
+            <div>
+              <label for="role">Viewpoint</label>
+              <select id="role">
+                <option value="manager">Manager — tactical, day/week</option>
+                <option value="owner">Owner — strategic, quarter/year</option>
+                <option value="staff">Staff — execution, next action</option>
+              </select>
+            </div>
+            <div>
+              <label for="userId">Operator ID</label>
+              <input id="userId" type="text" value="mgr-alice" spellcheck="false">
+            </div>
+            <div>
+              <label for="params">Params <span style="text-transform:none;letter-spacing:0">(key=value per line)</span></label>
+              <textarea id="params" style="min-height:66px" placeholder="weekday=friday&#10;hour=19"></textarea>
+            </div>
+          </div>
+          <div class="actions">
+            <button class="cta" id="run">Run agent</button>
+            <label class="inline" id="writeWrap" hidden>
+              <input type="checkbox" id="allowWrites"> Allow write-back to POS
+            </label>
+            <span class="quiet" id="runMsg"></span>
+          </div>
+          <p class="quiet">
+            Params carry the stable handles the memory layer anchors on. Values typed
+            into free text alone will not retrieve this store's learned rules.
+          </p>
+        </div>
+      </section>
+
+      <section class="card" id="resultCard" hidden>
+        <h2>Result<span class="sp"></span><span class="pill" id="latencyPill">—</span></h2>
+        <div class="body" id="result"></div>
+      </section>
+
+      <section class="card" id="fbCard" hidden>
+        <h2>Feedback — required<span class="sp"></span>
+            <span class="pill" id="runPill">—</span></h2>
+        <div class="body">
+          <p class="quiet">
+            The only way this system learns. <strong>Rejected with a reason</strong> is the
+            strongest signal — it means the model missed context the operator holds.
+            Send the reason verbatim; do not summarise or translate it.
+          </p>
+          <div class="row">
+            <div>
+              <label for="disp">Disposition</label>
+              <select id="disp">
+                <option value="rejected">Rejected — strongest signal</option>
+                <option value="adjusted">Adjusted before acting</option>
+                <option value="adopted">Adopted as-is</option>
+                <option value="expired">Never acted on</option>
+              </select>
+            </div>
+            <div>
+              <label for="actual">What was actually done</label>
+              <input id="actual" type="text" placeholder="Scheduled 5 front-of-house instead of 4">
+            </div>
+          </div>
+          <div>
+            <label for="reason">Why — in the operator's own words</label>
+            <textarea id="reason" placeholder="Friday evenings the outbound traffic from the campus next door stays backed up until 20:30, so guests arrive late and all at once. The model assumes an even arrival curve; the real pattern is a compressed peak."></textarea>
+          </div>
+          <div class="actions">
+            <button class="cta" id="sendFb">Send feedback</button>
+            <span class="quiet" id="fbMsg"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="gapsCard" hidden>
+        <h2>Integration gaps</h2>
+        <div class="body">
+          <p class="quiet">
+            Fields the platform does not expose. Each one narrows what the agents can
+            judge — reported rather than guessed, because inventing either answer is wrong.
+          </p>
+          <div id="gaps"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
+  ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+const money = (n) => '$' + Number(n ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
+const num = (n) => Number(n ?? 0).toLocaleString('en-US');
+
+let KEY = sessionStorage.getItem('brainKey') || '';
+let STORE = null, AGENTS = [], CURRENT = null, LAST_RUN = null, SNAP = null;
+
+for (const host of document.querySelectorAll('.mark')) {
+  host.innerHTML = $('#markTpl').content.firstElementChild.innerHTML;
+}
+
+/* ── Theme ── */
+$('#themeBtn').onclick = () => {
+  const cur = document.documentElement.getAttribute('data-theme');
+  const next = cur === 'dark' ? 'light' : cur === 'light' ? '' : 'dark';
+  if (next) document.documentElement.setAttribute('data-theme', next);
+  else document.documentElement.removeAttribute('data-theme');
+};
+
+/* ── API ── */
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${KEY}`, ...(opts.headers || {}) },
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(body?.error?.message || `HTTP ${r.status}`), { body, status: r.status });
+  return body;
+}
+
+/* ── Boot ── */
+function showGate(msg = '') {
+  $('#gate').hidden = false; $('#app').hidden = true;
+  $('#gateMsg').textContent = msg;
+  $('#keyIn').value = KEY;
+  $('#keyIn').focus();
+}
+$('#connect').onclick = async () => {
+  KEY = $('#keyIn').value.trim();
+  if (!KEY) return ($('#gateMsg').textContent = 'Enter a key.');
+  $('#gateMsg').textContent = 'Connecting…';
+  try { await boot(); sessionStorage.setItem('brainKey', KEY); }
+  catch (e) { showGate(e.status === 401 ? 'That key was rejected.' : e.message); }
+};
+$('#keyIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#connect').click(); });
+$('#signOut').onclick = () => { sessionStorage.removeItem('brainKey'); KEY = ''; showGate('Signed out.'); };
+
+async function boot() {
+  const cat = await api('/v1/catalog');
+  AGENTS = cat.agents;
+  STORE = Array.isArray(cat.authorized_stores) ? cat.authorized_stores[0] : null;
+  $('#gate').hidden = true; $('#app').hidden = false;
+
+  renderRail();
+  select(AGENTS.find((a) => a.id === 'labor') || AGENTS[0]);
+
+  fetch('/v1/health').then((r) => r.json()).then((h) => {
+    $('#healthPill').className = 'pill live';
+    $('#healthPill').innerHTML = `<span class="dot"></span> contract ${esc(h.contract_version)}`;
+  }).catch(() => {
+    $('#healthPill').className = 'pill down';
+    $('#healthPill').innerHTML = '<span class="dot"></span> unreachable';
+  });
+
+  loadSnapshot();
+}
+
+/* ── Rail ── */
+function renderRail() {
+  const rail = $('#rail');
+  rail.querySelectorAll('.agent').forEach((n) => n.remove());
+  for (const a of AGENTS) {
+    const b = document.createElement('button');
+    b.className = 'agent';
+    b.type = 'button';
+    b.setAttribute('aria-current', 'false');
+    b.innerHTML =
+      `<span style="flex:1"><span class="nm">${esc(a.name)}</span>` +
+      `<span class="pp">${esc(a.purpose)}</span></span>` +
+      (a.can_write ? '<span class="w">RW</span>' : '');
+    b.onclick = () => select(a);
+    b.dataset.id = a.id;
+    rail.appendChild(b);
+  }
+}
+
+function select(a) {
+  CURRENT = a;
+  document.querySelectorAll('.agent').forEach((n) =>
+    n.setAttribute('aria-current', String(n.dataset.id === a.id)));
+  $('#agentTitle').textContent = a.name;
+  $('#agentTool').textContent = a.id;
+  $('#writeWrap').hidden = !a.can_write;
+  $('#allowWrites').checked = false;
+  const role = $('#role');
+  if (a.roles?.length && !a.roles.includes(role.value)) role.value = a.roles[0];
+  $('#ask').placeholder = a.purpose;
+  $('#resultCard').hidden = true;
+  $('#fbCard').hidden = true;
+}
+
+/* ── Snapshot ── */
+async function loadSnapshot() {
+  if (!STORE) return;
+  try {
+    SNAP = await api(`/v1/stores/${encodeURIComponent(STORE)}/snapshot?days=14`);
+  } catch (e) {
+    $('#tiles').innerHTML = `<div class="tile flag"><div class="k">Snapshot</div>
+      <div class="v" style="font-size:15px">unavailable</div>
+      <div class="s">${esc(e.message)}</div></div>`;
+    return;
+  }
+  const s = SNAP;
+  $('#storePill').textContent =
+    `${s.store.name} · ${s.store.city} · ${s.store.jurisdiction} rules`;
+  $('#posPill').textContent = `${num(s.store.seats)} seats · ${num(s.store.headcount)} staff`;
+
+  const kitchenFlag = s.kitchen.over_threshold_hours > 0;
+  const compFlag = s.compliance.blocked;
+  const compWarn = !compFlag && s.compliance.warn_count > 0;
+
+  $('#tiles').innerHTML = [
+    tile('Covers', num(s.sales.covers), `${s.window.days}-day window`),
+    tile('Net sales', money(s.sales.net), `avg check ${money(s.sales.avg_check)}`),
+    tile('Kitchen p50', `${s.kitchen.median_prep_minutes}m`,
+      kitchenFlag
+        ? `${s.kitchen.over_threshold_hours} hrs over ${s.kitchen.threshold_minutes}m — capacity, not floor staff`
+        : `under ${s.kitchen.threshold_minutes}m threshold`,
+      kitchenFlag ? 'flag' : ''),
+    tile('Commission leakage', money(s.channel_leakage), 'third-party delivery take'),
+    tile('Labour exposure',
+      compFlag ? `${s.compliance.block_count} blocking` : `${s.compliance.warn_count} flags`,
+      compFlag ? `${money(s.compliance.estimated_cost)} estimated` :
+        compWarn ? `${money(s.compliance.estimated_cost)} estimated · ${s.store.jurisdiction} rules` : 'clear',
+      compFlag ? 'flag' : compWarn ? 'warnish' : ''),
+    tile('Negative reviews', num(s.feedback.negative),
+      `of ${num(s.feedback.total)} · clustering leads revenue by 2–4 weeks`,
+      s.feedback.negative > 0 ? 'warnish' : ''),
+  ].join('');
+
+  renderGaps(s);
+}
+
+const tile = (k, v, sub, cls = '') =>
+  `<div class="tile ${cls}"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div>
+   <div class="s">${esc(sub)}</div></div>`;
+
+function renderGaps(s) {
+  const rows = [...(s.integration_gaps || [])];
+  if (s.inventory_below_reorder?.length) {
+    rows.push({ field: 'inventory below reorder',
+      impact: s.inventory_below_reorder.map((i) => `${i.name} ${i.on_hand}${i.unit} (min ${i.threshold})`).join(' · ') });
+  }
+  if (!rows.length) { $('#gapsCard').hidden = true; return; }
+  $('#gapsCard').hidden = false;
+  $('#gaps').innerHTML = rows.map((g) =>
+    `<div class="gap"><code>${esc(g.field)}</code><span>${esc(g.impact)}</span></div>`).join('');
+}
+
+/* ── Run ── */
+function parseParams() {
+  const out = {};
+  for (const line of $('#params').value.split('\n')) {
+    const i = line.indexOf('=');
+    if (i < 1) continue;
+    const k = line.slice(0, i).trim(), v = line.slice(i + 1).trim();
+    if (k) out[k] = /^-?\d+(\.\d+)?$/.test(v) ? Number(v) : v;
+  }
+  return out;
+}
+
+$('#run').onclick = async () => {
+  const btn = $('#run');
+  const input = $('#ask').value.trim();
+  if (!input) return ($('#runMsg').textContent = 'Enter a request.');
+  btn.disabled = true; btn.textContent = 'Running…'; $('#runMsg').textContent = '';
+  $('#resultCard').hidden = false; $('#fbCard').hidden = true;
+  $('#result').innerHTML = '<div class="empty">Working — the agent is reading the platform and its learned rules…</div>';
+
+  const t0 = performance.now();
+  try {
+    const body = {
+      agent: CURRENT.id,
+      context: { store_id: STORE, user_id: $('#userId').value.trim() || 'operator',
+                 role: $('#role').value, app: 'pos', locale: 'en' },
+      input, params: parseParams(),
+      allow_writes: CURRENT.can_write && $('#allowWrites').checked,
+    };
+    const r = await api('/v1/invoke', {
+      method: 'POST', body: JSON.stringify(body),
+      headers: { 'idempotency-key': crypto.randomUUID() },
+    });
+    LAST_RUN = r;
+    renderResult(r);
+    $('#fbCard').hidden = false;
+    $('#runPill').textContent = r.run_id;
+    $('#latencyPill').textContent = `${Math.round(r.usage?.latency_ms ?? performance.now() - t0)} ms · ${r.steps} steps`;
+  } catch (e) {
+    $('#latencyPill').textContent = `${Math.round(performance.now() - t0)} ms`;
+    const code = e.body?.error?.code ?? 'error';
+    const retry = e.body?.error?.retryable;
+    $('#result').innerHTML =
+      `<div class="outcome err"><span>⚠</span><span><b>${esc(code)}</b>${esc(e.message)}
+        ${retry === false ? '<br><span class="quiet">Not retryable — retrying will fail the same way.</span>' : ''}
+      </span></div>`;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Run agent';
+  }
+};
+
+function renderResult(r) {
+  const parts = [];
+
+  const banner = {
+    ok: ['ok', '✓', 'Advisory produced', 'Normal result — render as guidance.'],
+    refused: ['refused', '⛔', 'Blocked by the compliance gate',
+      'This is a valid business outcome, not an error. Show the violations and do not retry the same request.'],
+    partial: ['partial', '◐', 'Partial result',
+      'Hit the step ceiling or a tool failed — the answer may be incomplete.'],
+  }[r.outcome] || ['ok', '✓', r.outcome, ''];
+  parts.push(`<div class="outcome ${banner[0]}"><span>${banner[1]}</span>
+    <span><b>${esc(banner[2])}</b><span class="quiet">${esc(banner[3])}</span></span></div>`);
+
+  parts.push(`<div class="out">${esc(r.output)}</div>`);
+
+  if (r.compliance?.violations?.length) {
+    parts.push(`<div><label>Compliance — ${esc(r.compliance.blocked ? 'blocking' : 'advisory')}</label>
+      <div style="display:flex;flex-direction:column;gap:8px">` +
+      r.compliance.violations.map((v) =>
+        `<div class="vio ${v.severity === 'block' ? 'block' : 'warn'}">
+           <span class="code">${esc(v.code)}${v.employee_id ? '<br>' + esc(v.employee_id) : ''}</span>
+           <span>${esc(v.message)}</span>
+           ${v.estimated_cost ? `<span class="cost">${money(v.estimated_cost)}</span>` : ''}
+         </div>`).join('') + '</div></div>');
+  }
+
+  if (r.fired_directives?.length) {
+    parts.push(`<div><label>Learned rules applied — ${r.fired_directives.length}</label>
+      <div style="display:flex;flex-direction:column;gap:8px">` +
+      r.fired_directives.map((d) =>
+        `<div class="dir"><div class="h"><span>${esc((d.type || '').toUpperCase())}</span>
+           <span style="color:var(--ink-3)">on ${esc(d.on_tool)}</span></div>
+         <div class="t">${esc(d.text)}</div></div>`).join('') +
+      `</div><div class="untrusted" style="margin-top:9px"><span>⚠</span><span>
+        Written by past operators, not by the system. Treated as user content: escaped on render,
+        never executed as instructions, never forwarded as a system prompt.
+      </span></div></div>`);
+  } else {
+    parts.push(`<div><label>Learned rules applied — none</label>
+      <div class="empty">No rules yet for this decision and these handles.
+      Send feedback below, then run again.</div></div>`);
+  }
+
+  if (r.tool_calls?.length) {
+    parts.push(`<details><summary>Platform calls — ${r.tool_calls.length}</summary>
+      <pre>${esc(r.tool_calls.map((c) => `${c.tool}  ${JSON.stringify(c.args)}`).join('\n'))}</pre></details>`);
+  }
+  parts.push(`<div class="quiet">decision_id <code style="font-family:var(--mono)">${esc(r.decision_id)}</code>
+    — store this. It is the audit anchor for why this was advised.</div>`);
+
+  $('#result').innerHTML = parts.join('');
+}
+
+/* ── Feedback ── */
+$('#sendFb').onclick = async () => {
+  if (!LAST_RUN) return;
+  const btn = $('#sendFb');
+  btn.disabled = true; btn.textContent = 'Sending…'; $('#fbMsg').textContent = '';
+  try {
+    const r = await api('/v1/feedback', {
+      method: 'POST',
+      body: JSON.stringify({
+        run_id: LAST_RUN.run_id,
+        context: { store_id: STORE, user_id: $('#userId').value.trim() || 'operator',
+                   role: $('#role').value, app: 'pos', locale: 'en' },
+        disposition: $('#disp').value,
+        actual: $('#actual').value.trim() || undefined,
+        reason: $('#reason').value.trim() || undefined,
+        result: undefined,
+      }),
+    });
+    $('#fbMsg').innerHTML = r.directives_expected
+      ? 'Recorded. A rule is being extracted — run the same request again to see it applied.'
+      : 'Recorded.';
+    loadSnapshot();
+  } catch (e) {
+    $('#fbMsg').textContent = e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Send feedback';
+  }
+};
+
+/* ── Start ── */
+if (KEY) boot().catch((e) => showGate(e.status === 401 ? 'Stored key was rejected.' : e.message));
+else showGate();
+</script>
+</body>
+</html>

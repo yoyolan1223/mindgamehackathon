@@ -23,6 +23,7 @@ import {
 import { AgentRuntime } from './runtime.js';
 import { AGENTS, listAgents } from './agents.js';
 import { StoreBrain } from './brain.js';
+import { auditActuals, summarize, inferJurisdiction, RULES } from './compliance.js';
 import type { PosAdapter } from './pos.js';
 import type { AgentId } from './scope.js';
 
@@ -134,6 +135,105 @@ export class BrainService {
         roles: AGENT_ROLES[a.id] ?? ['manager'],
       })),
       authorized_stores: key.stores,
+    };
+  }
+
+  // ── Snapshot ──────────────────────────────────────────────
+
+  /** 唯讀店況摘要。不跑 LLM，所以便宜、可高頻輪詢。 */
+  async snapshot(key: ServiceKey, storeId: string, days = 14) {
+    this.authorizeStore(key, storeId);
+    const to = new Date().toISOString();
+    const from = new Date(Date.now() - days * 864e5).toISOString();
+    const pos = this.opts.pos;
+
+    const rest = await pos.getRestaurant(storeId);
+    const j = inferJurisdiction(rest.city);
+    if (!j) throw new ServiceError('internal', `無法從 "${rest.city}" 推導管轄地`);
+
+    const [buckets, timings, channels, actuals, inv, fb] = await Promise.all([
+      pos.getSalesBuckets(storeId, from, to),
+      pos.getKitchenTimings(storeId, from, to),
+      pos.getChannelMix(storeId, from, to),
+      pos.getLaborActuals(storeId, from, to),
+      pos.getInventory(storeId),
+      pos.getFeedback(storeId, from, to),
+    ]);
+
+    const covers = buckets.reduce((s, b) => s + b.covers, 0);
+    const net = buckets.reduce((s, b) => s + b.net, 0);
+    const busiest = buckets.length
+      ? buckets.reduce((a, b) => (b.covers > a.covers ? b : a)).at
+      : null;
+
+    const THRESHOLD = 20;
+    const preps = timings.map((t) => t.medianPrepMinutes).sort((a, b) => a - b);
+    const medPrep = preps.length ? preps[preps.length >> 1]! : 0;
+
+    const audit = summarize(auditActuals(actuals, j), j);
+    const codeAgg = new Map<string, { count: number; severity: string }>();
+    for (const v of audit.violations) {
+      const cur = codeAgg.get(v.code) ?? { count: 0, severity: v.severity };
+      cur.count += 1;
+      codeAgg.set(v.code, cur);
+    }
+
+    const grossCh = channels.reduce((s, c) => s + c.net, 0);
+    const netCh = channels.reduce((s, c) => s + c.net * (1 - c.commissionRate), 0);
+
+    const gaps: Array<{ field: string; impact: string }> = [];
+    if (actuals.some((a) => a.mealBreakTaken === null)) {
+      gaps.push({ field: 'shift.meal_break', impact: 'Cannot evidence that meal breaks were provided — the burden of proof sits with the employer' });
+    }
+    if (inv.some((i) => i.shelfLifeDays === -1)) {
+      gaps.push({ field: 'inventory.shelf_life', impact: 'Cannot separate stockpileable dry goods from perishables — prep and purchasing logic must not treat them alike' });
+    }
+    const resv = await pos.getReservations(storeId, to.slice(0, 10));
+    if (!resv.length) {
+      gaps.push({ field: 'reservations', impact: 'No 24–72 hour short-horizon demand correction signal — forecasts rely on history alone' });
+    }
+
+    return {
+      contract_version: CONTRACT_VERSION,
+      store: {
+        id: storeId, name: rest.name, name_local: rest.nameLocal,
+        city: rest.city, seats: rest.seats, headcount: rest.headcount,
+        jurisdiction: j, jurisdiction_label: RULES[j].label,
+      },
+      window: { from, to, days },
+      sales: {
+        covers, net: Math.round(net * 100) / 100,
+        avg_check: covers ? Math.round((net / covers) * 100) / 100 : 0,
+        busiest_hour: busiest,
+      },
+      kitchen: {
+        median_prep_minutes: medPrep,
+        over_threshold_hours: timings.filter((t) => t.medianPrepMinutes > THRESHOLD).length,
+        threshold_minutes: THRESHOLD,
+      },
+      channels: channels.map((c) => ({
+        channel: c.channel, net: Math.round(c.net * 100) / 100, orders: c.orders,
+        commission_rate: c.commissionRate,
+        net_after_commission: Math.round(c.net * (1 - c.commissionRate) * 100) / 100,
+      })),
+      channel_leakage: Math.round((grossCh - netCh) * 100) / 100,
+      compliance: {
+        blocked: audit.blocked, block_count: audit.blockCount,
+        warn_count: audit.warnCount, estimated_cost: audit.estimatedCost,
+        top_codes: [...codeAgg.entries()]
+          .map(([code, v]) => ({ code, count: v.count, severity: v.severity }))
+          .sort((a, b) => b.count - a.count).slice(0, 6),
+      },
+      inventory_below_reorder: inv
+        .filter((i: any) => i.reorderThreshold != null && i.onHand < i.reorderThreshold)
+        .map((i: any) => ({ name: i.name, on_hand: i.onHand, unit: i.unit, threshold: i.reorderThreshold })),
+      feedback: {
+        total: fb.length,
+        negative: fb.filter((f) => f.rating <= 2).length,
+        recent_negative: fb.filter((f) => f.rating <= 2).slice(-6).reverse()
+          .map((f) => ({ at: f.at, channel: f.channel, rating: f.rating, text: f.text })),
+      },
+      integration_gaps: gaps,
     };
   }
 

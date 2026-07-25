@@ -17,7 +17,7 @@
  * 所以 publishSchedule 的語意在這裡是**提案**，不是執行。
  */
 import type {
-  PosAdapter, Bucket, ItemSale, Shift, LaborActual,
+  PosAdapter, Restaurant, Bucket, ItemSale, Shift, LaborActual,
   Feedback, KitchenTiming, ChannelSlice,
 } from './pos.js';
 
@@ -96,6 +96,13 @@ export class SimrestoPos implements PosAdapter {
   }
 
   // ── 讀取 ────────────────────────────────────────────────
+
+  async getRestaurant(_store?: string): Promise<Restaurant> {
+    const r = await this.get<{ name: string; name_zh: string | null; cuisine: string;
+                               city: string; seats: number; headcount: number }>('/restaurant');
+    return { name: r.name, nameLocal: r.name_zh ?? undefined, cuisine: r.cuisine,
+             city: r.city, seats: r.seats, headcount: r.headcount };
+  }
 
   async getSalesBuckets(_store: string, from: string, to: string): Promise<Bucket[]> {
     const orders = await this.ordersIn(from, to);
@@ -193,7 +200,7 @@ export class SimrestoPos implements PosAdapter {
     });
   }
 
-  async getInventory() {
+  async getInventory(_store?: string) {
     const items = await this.get<SimInventory[]>('/inventory');
     return items.map((i) => ({
       sku: i.name.toLowerCase().replace(/[^a-z0-9]+/g, '_'),
@@ -208,7 +215,7 @@ export class SimrestoPos implements PosAdapter {
     }));
   }
 
-  async getReservations() {
+  async getReservations(_store?: string, _date?: string) {
     // ⚠ simresto 沒有 reservations 資源。回空陣列 —— demand agent 因此
     //   失去 24–72 小時的短期修正訊號，只能靠歷史曲線。
     return [];

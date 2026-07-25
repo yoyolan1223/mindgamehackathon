@@ -10,6 +10,15 @@
 | **MCP** | AI host（Claude、Codex、你自己的 agent） | `POST /mcp` |
 | **In-process SDK** | 同一個 Node 服務內 | `new BrainService({...})` |
 
+另有兩個不需要跑 LLM 的端點：
+
+| 端點 | 用途 |
+|---|---|
+| `GET /v1/stores/{id}/snapshot?days=14` | 店況摘要（營收、廚房 p50、通道漏損、合規曝險、缺貨、負評、整合缺口）。便宜、可高頻輪詢，畫儀表板用 |
+| `GET /` | Operator console —— 內建的英文操作介面，走的就是下面這些端點 |
+
+`snapshot.store.jurisdiction` 會回 `CA` 或 `NY`。**工時規則因州而異**（加州每日超 8h 就加班、紐約是週 40h 且有 spread of hours），前端必須顯示它，讓使用者知道建議是依哪一套判的。
+
 機器可讀介面：`GET /v1/openapi.json`（由 zod schema 產生，永遠與實際驗證一致）
 
 ---

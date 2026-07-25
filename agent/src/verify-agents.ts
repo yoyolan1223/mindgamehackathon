@@ -8,11 +8,13 @@ import { MockPos } from './pos.js';
 import { buildPosTools } from './tools.js';
 import { listAgents } from './agents.js';
 import { checkSchedule, auditActuals, summarize } from './compliance.js';
+
+const J = 'CA' as const;  // MockPos 的店在 Sunnyvale, CA
 import { storeNamespace, AGENT } from './scope.js';
 
 const STORE = 'demo-sv-001';
 const pos = new MockPos();
-const tools = buildPosTools(pos);
+const tools = buildPosTools(pos, J);
 const line = (t: string) => console.log(`\n${'─'.repeat(64)}\n${t}\n${'─'.repeat(64)}`);
 
 // ── 1. Agent 登錄表：工具授權面 ──
@@ -33,7 +35,7 @@ const illegal = [
   // 只排一個 boh，低於下限 2
   { employeeId: 'e_103', station: 'boh' as const, start: '2026-07-31T11:00:00Z', end: '2026-07-31T19:00:00Z', hourlyRate: 21 },
 ];
-const v = summarize(checkSchedule(illegal));
+const v = summarize(checkSchedule(illegal, J), J);
 console.log(`  blocked=${v.blocked}  block=${v.blockCount}  warn=${v.warnCount}  預估代價 $${v.estimatedCost}`);
 for (const x of v.violations) console.log(`    [${x.severity}] ${x.code}${x.employeeId ? ` (${x.employeeId})` : ''} — ${x.message}`);
 
