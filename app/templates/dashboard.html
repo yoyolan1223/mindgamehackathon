@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ restaurant.name_zh or restaurant.name }} — 營運看板</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f4f5f7;
+    --card: #ffffff;
+    --text: #1c1f26;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --red: #dc2626;
+    --red-bg: #fef2f2;
+    --green: #15803d;
+    --green-bg: #f0fdf4;
+    --amber: #b45309;
+    --amber-bg: #fffbeb;
+    --accent: #2563eb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a;
+      --card: #1e2128;
+      --text: #e8eaed;
+      --muted: #9aa0aa;
+      --border: #2c3038;
+      --red-bg: #2a1414;
+      --green-bg: #0f231a;
+      --amber-bg: #2a2110;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #14161a; --card: #1e2128; --text: #e8eaed; --muted: #9aa0aa;
+    --border: #2c3038; --red-bg: #2a1414; --green-bg: #0f231a; --amber-bg: #2a2110;
+  }
+  :root[data-theme="light"] {
+    --bg: #f4f5f7; --card: #ffffff; --text: #1c1f26; --muted: #6b7280;
+    --border: #e5e7eb; --red-bg: #fef2f2; --green-bg: #f0fdf4; --amber-bg: #fffbeb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif;
+    padding: 24px;
+  }
+  .wrap { max-width: 1200px; margin: 0 auto; }
+  header.top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  header.top h1 { margin: 0; font-size: 26px; }
+  header.top .sub { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .badge {
+    display: inline-block;
+    font-size: 12px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--green-bg);
+    color: var(--green);
+    border: 1px solid var(--green);
+    font-weight: 600;
+  }
+  .kpis {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+  @media (max-width: 900px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .kpi .label { font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+  .kpi .value { font-size: 22px; font-weight: 700; }
+  .kpi.alert .value { color: var(--red); }
+  .grid2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    margin-bottom: 24px;
+  }
+  @media (max-width: 900px) { .grid2 { grid-template-columns: 1fr; } }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+  }
+  .card h2 {
+    margin: 0 0 14px 0;
+    font-size: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; }
+  tr.low-stock td { color: var(--red); font-weight: 600; background: var(--red-bg); }
+  tr.unavailable td { color: var(--muted); text-decoration: line-through; }
+  .pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; font-weight: 600; }
+  .pill.role-manager { background: var(--amber-bg); color: var(--amber); }
+  .pill.role-server { background: var(--green-bg); color: var(--green); }
+  .pill.role-cook { background: #eef2ff; color: #4338ca; }
+  .pill.role-cashier { background: #f1f5f9; color: #475569; }
+  .review { border-bottom: 1px solid var(--border); padding: 10px 0; }
+  .review:last-child { border-bottom: none; }
+  .review .stars { color: #d97706; font-weight: 700; margin-right: 8px; }
+  .review .stars.bad { color: var(--red); }
+  .review .meta { font-size: 12px; color: var(--muted); margin-bottom: 3px; }
+  .review .text { font-size: 14px; }
+  .alertbox {
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-size: 13px;
+    margin-bottom: 10px;
+  }
+  .alertbox.warn { background: var(--amber-bg); color: var(--amber); }
+  .alertbox.danger { background: var(--red-bg); color: var(--red); }
+  .footer-note { color: var(--muted); font-size: 12px; margin-top: 30px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="top">
+    <div>
+      <h1>{{ restaurant.name_zh or restaurant.name }} <span style="font-size:16px; color:var(--muted);">{{ restaurant.name }}</span></h1>
+      <div class="sub">{{ restaurant.city }} · {{ restaurant.cuisine }} · {{ restaurant.seats }} 座 · {{ restaurant.headcount }} 位員工</div>
+    </div>
+    <div><span class="badge">● 模擬器運作中</span></div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi">
+      <div class="label">歷史總營收</div>
+      <div class="value">${{ "%.0f"|format(kpis.total_revenue) }}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">訂單數(完成 / 作廢)</div>
+      <div class="value">{{ kpis.completed_orders }} / {{ kpis.voided_orders }}</div>
+    </div>
+    <div class="kpi">
+      <div class="label">平均客單價</div>
+      <div class="value">${{ "%.2f"|format(kpis.avg_ticket) }}</div>
+    </div>
+    <div class="kpi {% if kpis.avg_rating < 3.5 %}alert{% endif %}">
+      <div class="label">近期評論平均星等</div>
+      <div class="value">{{ kpis.avg_rating }} ★</div>
+    </div>
+    <div class="kpi {% if kpis.negative_reviews > 0 %}alert{% endif %}">
+      <div class="label">近期負評(≤2★)</div>
+      <div class="value">{{ kpis.negative_reviews }}</div>
+    </div>
+    <div class="kpi {% if kpis.low_stock_count > 0 %}alert{% endif %}">
+      <div class="label">庫存偏低品項</div>
+      <div class="value">{{ kpis.low_stock_count }}</div>
+    </div>
+  </section>
+
+  {% if kpis.low_stock_count > 0 %}
+  <div class="alertbox danger">⚠️ 有 {{ kpis.low_stock_count }} 項食材低於安全庫存,請盡快補貨(見下方庫存表紅字)。</div>
+  {% endif %}
+  {% if days_to_renewal is not none and days_to_renewal <= 45 %}
+  <div class="alertbox warn">📋 團體保險將於 {{ days_to_renewal }} 天後續約({{ benefits.carrier }}),建議提前比價。</div>
+  {% endif %}
+
+  <section class="grid2">
+    <div class="card">
+      <h2>🍜 菜單 Menu</h2>
+      <table>
+        <thead><tr><th>品項</th><th>分類</th><th>售價</th><th>毛利率</th><th>狀態</th></tr></thead>
+        <tbody>
+        {% for m in menu_items %}
+          <tr class="{{ 'unavailable' if not m.is_available else '' }}">
+            <td>{{ m.name_zh or m.name_en }}<br><span style="color:var(--muted); font-size:12px;">{{ m.name_en }}</span></td>
+            <td>{{ m.category }}</td>
+            <td>${{ "%.2f"|format(m.price) }}</td>
+            <td>{{ "%.0f"|format((1 - m.food_cost / m.price) * 100) }}%</td>
+            <td>{{ "上架" if m.is_available else "已下架" }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>📦 庫存 Inventory</h2>
+      <table>
+        <thead><tr><th>品項</th><th>庫存量</th><th>安全庫存</th><th>單位成本</th></tr></thead>
+        <tbody>
+        {% for i in inventory %}
+          <tr class="{{ 'low-stock' if i.id in low_stock_ids else '' }}">
+            <td>{{ i.name }}</td>
+            <td>{{ i.stock_qty }} {{ i.unit }}</td>
+            <td>{{ i.reorder_threshold }} {{ i.unit }}</td>
+            <td>${{ "%.2f"|format(i.unit_cost) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>👥 員工與最近班表</h2>
+      <table>
+        <thead><tr><th>姓名</th><th>職位</th><th>時薪</th><th>狀態</th></tr></thead>
+        <tbody>
+        {% for s in staff %}
+          <tr>
+            <td>{{ s.name }}</td>
+            <td><span class="pill role-{{ s.role }}">{{ s.role }}</span></td>
+            <td>${{ "%.2f"|format(s.hourly_wage) }}</td>
+            <td>{{ "在職" if s.is_active else "離職" }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      <h2 style="margin-top:18px;">最近 3 天班表</h2>
+      <table>
+        <thead><tr><th>員工</th><th>開始</th><th>結束</th><th>歸屬業績</th></tr></thead>
+        <tbody>
+        {% for sh in recent_shifts %}
+          <tr>
+            <td>{{ staff_by_id[sh.staff_id].name }}</td>
+            <td>{{ sh.start_at.strftime("%m/%d %H:%M") }}</td>
+            <td>{{ sh.end_at.strftime("%H:%M") if sh.end_at else "—" }}</td>
+            <td>{{ "$%.0f"|format(sh.sales_attributed) if sh.sales_attributed else "—" }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <div class="card">
+      <h2>💬 最新評論 Reviews</h2>
+      {% for r in reviews %}
+        <div class="review">
+          <div class="meta">
+            <span class="stars {{ 'bad' if r.rating <= 2 else '' }}">{{ "★" * r.rating }}{{ "☆" * (5 - r.rating) }}</span>
+            {{ r.source }} · {{ r.created_at.strftime("%m/%d %H:%M") }}
+          </div>
+          <div class="text">{{ r.text }}</div>
+        </div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <section class="grid2">
+    <div class="card">
+      <h2>🧾 最近衛生稽查</h2>
+      {% if inspection %}
+        <p>日期:{{ inspection.date.strftime("%Y-%m-%d") }} ・ 分數:{{ inspection.score }} ・ 評級:<b>{{ inspection.grade }}</b></p>
+        <ul>
+        {% for v in inspection.violations %}
+          <li>{{ v }}</li>
+        {% endfor %}
+        </ul>
+      {% else %}
+        <p style="color:var(--muted);">尚無稽查紀錄</p>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>🩺 團體保險方案</h2>
+      {% if benefits %}
+        <table>
+          <tr><th>保險公司</th><td>{{ benefits.carrier }}</td></tr>
+          <tr><th>方案類型</th><td>{{ benefits.plan_type }}</td></tr>
+          <tr><th>月保費</th><td>${{ "%.2f"|format(benefits.monthly_premium) }}</td></tr>
+          <tr><th>投保人數</th><td>{{ benefits.enrolled_count }} / {{ restaurant.headcount }}</td></tr>
+          <tr><th>續約日</th><td>{{ benefits.renewal_date.strftime("%Y-%m-%d") }}</td></tr>
+        </table>
+      {% else %}
+        <p style="color:var(--muted);">尚無保險資料</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <div class="footer-note">simresto 模擬器 · 資料每次重新整理即為最新查詢結果(無即時 tick 引擎)</div>
+</div>
+</body>
+</html>
