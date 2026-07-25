@@ -6,6 +6,7 @@
 import { buildApp } from './app.js';
 import { createHttpApi } from './http.js';
 import { FileRunStore } from './service.js';
+import { FileSettingsStore } from './settings.js';
 
 // Vercel backends 會注入 PORT；本機沒有就用 5178
 const PORT = Number(process.env.PORT ?? 5178);
@@ -17,7 +18,10 @@ const PORT = Number(process.env.PORT ?? 5178);
 const { service, config } = buildApp(
   process.env.VERCEL
     ? {}
-    : { runStore: new FileRunStore(new URL('../.runs.json', import.meta.url).pathname) },
+    : {
+        runStore: new FileRunStore(new URL('../.runs.json', import.meta.url).pathname),
+        settingsStore: new FileSettingsStore(new URL('../.settings.json', import.meta.url).pathname),
+      },
 );
 
 createHttpApi(service, { consoleToken: config.consoleToken }).listen(PORT, () => {

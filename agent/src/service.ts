@@ -25,6 +25,11 @@ import { AgentRuntime } from './runtime.js';
 import { AGENTS, listAgents } from './agents.js';
 import { StoreBrain } from './brain.js';
 import { buildRunFeedbackTrace } from './trace.js';
+import {
+  catalogForClient, validatePriorities, prioritiesAsText, hasPriorities,
+  type StorePriorities,
+} from './priorities.js';
+import { type SettingsStore, MemorySettingsStore } from './settings.js';
 import { auditActuals, summarize, inferJurisdiction, RULES } from './compliance.js';
 import type { PosAdapter } from './pos.js';
 import type { AgentId } from './scope.js';
@@ -141,17 +146,91 @@ export interface BrainServiceOptions {
   defaultModel?: string;
   /** 預設步數上限 */
   defaultMaxSteps?: number;
+  /** 店設定（priorities）。省略則用記憶體實作。 */
+  settings?: SettingsStore;
 }
 
 export class BrainService {
   private runtime: AgentRuntime;
   private runs: RunStore;
+  private settings: SettingsStore;
   private keys: Map<string, ServiceKey>;
 
   constructor(private opts: BrainServiceOptions) {
     this.runtime = new AgentRuntime(opts.pos, opts.xtraceApiKey);
     this.runs = opts.runs ?? new MemoryRunStore();
+    this.settings = opts.settings ?? new MemorySettingsStore();
     this.keys = new Map(opts.keys.map((k) => [k.key, k]));
+  }
+
+  // ── Onboarding priorities ─────────────────────────────────
+
+  /** 可選項目與分組。前端據此渲染，不要硬編。 */
+  prioritiesCatalog() {
+    return { contract_version: CONTRACT_VERSION, ...catalogForClient() };
+  }
+
+  async getPriorities(key: ServiceKey, storeId: string) {
+    this.authorizeStore(key, storeId);
+    const p = await this.settings.getPriorities(storeId);
+    return {
+      contract_version: CONTRACT_VERSION,
+      store_id: storeId,
+      configured: hasPriorities(p),
+      priorities: p,
+    };
+  }
+
+  /**
+   * 存優先順序。兩處都寫：
+   *   · SettingsStore —— UI 要精確讀回（記憶層是語意檢索，不適合當設定的真相）
+   *   · XTrace        —— 這才是它長期該待的地方，讓 agent 自然召回，
+   *                      且是這家店的第一批高固著度事實（解冷啟動）
+   * XTrace 寫入失敗不阻擋設定生效 —— 設定本身比記憶沉澱更即時重要。
+   */
+  async setPriorities(key: ServiceKey, storeId: string, body: unknown, userId: string) {
+    this.authorizeStore(key, storeId);
+    const v = validatePriorities(body);
+    if (!v.ok) throw new ServiceError('invalid_request', v.error);
+
+    const p: StorePriorities = {
+      ...v.value,
+      updated_at: new Date().toISOString(),
+      updated_by: userId,
+    };
+    await this.settings.setPriorities(storeId, p);
+
+    let ingest_job_id: string | undefined;
+    try {
+      const brain = new StoreBrain({
+        storeId,
+        storeGroupId: this.opts.storeGroups?.[storeId],
+        apiKey: this.opts.xtraceApiKey,
+      });
+      const text = prioritiesAsText(p);
+      const job = await brain.learn(
+        [
+          {
+            role: 'user',
+            content:
+              `Operator-stated priorities for store \`${storeId}\`. These are axioms and outrank ` +
+              `model defaults for every decision at this store.\n${text}`,
+          },
+          {
+            role: 'assistant',
+            content:
+              `Recorded as high-entrenchment facts for \`${storeId}\`. Every recommendation must state ` +
+              `which priority it followed when two of them conflict.`,
+          },
+        ],
+        { userId, convId: `priorities-${storeId}-${p.updated_at}`, agentId: 'diagnostic' },
+      );
+      ingest_job_id = job.id;
+    } catch (e) {
+      console.warn('[service] priorities 寫入記憶層失敗（設定仍已生效）:', (e as Error).message);
+    }
+
+    return { contract_version: CONTRACT_VERSION, store_id: storeId, priorities: p, ingest_job_id };
   }
 
   // ── 授權 ──────────────────────────────────────────────────
@@ -338,6 +417,8 @@ export class BrainService {
     await this.runs.put(rec);
     if (meta.idempotencyKey) await this.runs.linkIdempotency(meta.idempotencyKey, run_id);
 
+    const priorities = await this.settings.getPriorities(req.context.store_id);
+
     const t0 = Date.now();
     try {
       const result = await this.runtime.run({
@@ -353,6 +434,7 @@ export class BrainService {
         // 未授權寫入時直接把寫入工具抽掉 —— 不是靠 prompt 勸阻
         withoutWrites: !wantsWrite,
         locale: req.context.locale,
+        priorities,
       });
 
       // 合規否決是有效業務結果，不是錯誤
@@ -508,14 +590,14 @@ export class BrainService {
 // ── 給整合方的參考資訊 ──────────────────────────────────────
 
 const SUGGESTED_TRIGGERS: Partial<Record<AgentId, string[]>> = {
-  demand: ['每日 06:00 批次', '班表編輯畫面開啟時'],
-  labor: ['排班畫面開啟時', '每週三產生下週班表', '當日 15:00 檢查晚班'],
-  supply: ['每日打烊前產生隔日備料表', '進貨單建立時'],
-  menu: ['每月 1 日', '食材成本更新後', '老闆開啟報表頁'],
-  channel: ['每月 1 日', '外送佔比週變動超過 5 個百分點'],
-  floorguide: ['POS 開桌時', '出單前', '新員工上班第一週每張單'],
-  diagnostic: ['毛利週變動超過 2 個百分點', '評分下降', '老闆主動詢問'],
-  compliance: ['每日打卡資料同步後', '班表發布前（強制）'],
+  demand: ['Daily 06:00 batch', 'When the scheduling screen opens'],
+  labor: ['When the scheduling screen opens', 'Wednesdays, to draft next week', '15:00 same-day check on the dinner shift'],
+  supply: ['Before close, to set tomorrow\'s prep', 'When a purchase order is created'],
+  menu: ['1st of the month', 'After food costs change', 'When the owner opens reports'],
+  channel: ['1st of the month', 'When delivery share moves more than 5 points week over week'],
+  floorguide: ['When a table opens in the POS', 'Before firing a course', 'Every ticket during a new hire\'s first week'],
+  diagnostic: ['When gross margin moves more than 2 points week over week', 'When ratings drop', 'When the owner asks'],
+  compliance: ['After each daily punch sync', 'Before a schedule is published (mandatory)'],
 };
 
 const AGENT_ROLES: Partial<Record<AgentId, Array<'owner' | 'manager' | 'staff'>>> = {

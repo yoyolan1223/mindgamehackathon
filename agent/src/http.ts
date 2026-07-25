@@ -149,6 +149,22 @@ export function createRequestHandler(service: BrainService, bootstrap?: { consol
         return send(res, 200, service.catalog(key), reqId);
       }
 
+      if (path === '/v1/priorities/catalog' && req.method === 'GET') {
+        return send(res, 200, service.prioritiesCatalog(), reqId);
+      }
+
+      const prioMatch = path.match(/^\/v1\/stores\/([\w-]+)\/priorities$/);
+      if (prioMatch) {
+        if (req.method === 'GET') {
+          return send(res, 200, await service.getPriorities(key, prioMatch[1]!), reqId);
+        }
+        if (req.method === 'PUT' || req.method === 'POST') {
+          const body = (await readJson(req)) as Record<string, unknown>;
+          const userId = String(body.user_id ?? 'operator');
+          return send(res, 200, await service.setPriorities(key, prioMatch[1]!, body, userId), reqId);
+        }
+      }
+
       const snapMatch = path.match(/^\/v1\/stores\/([\w-]+)\/snapshot$/);
       if (snapMatch && req.method === 'GET') {
         const days = Number(url.searchParams.get('days') ?? 14);

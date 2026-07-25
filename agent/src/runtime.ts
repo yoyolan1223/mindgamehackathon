@@ -22,6 +22,7 @@ import { MemoryClient } from '@xtraceai/memory';
 import { withDirectiveRecall } from '@xtraceai/memory/ai-sdk';
 import { buildPosTools } from './tools.js';
 import { inferJurisdiction, RULES, type Jurisdiction } from './compliance.js';
+import { renderPrioritiesForPrompt, type StorePriorities } from './priorities.js';
 import { getAgent } from './agents.js';
 import { storeNamespace, APP, type AppId } from './scope.js';
 import type { PosAdapter } from './pos.js';
@@ -55,6 +56,8 @@ export interface RunOptions {
    */
   withoutWrites?: boolean;
   locale?: string;
+  /** 老闆陳述的優先順序 —— axiom 等級，優先於模型自己的預設 */
+  priorities?: StorePriorities | null;
 }
 
 export interface RunResult {
@@ -179,7 +182,11 @@ ${o.withoutWrites ? '你目前沒有寫入 POS 的權限，只能提出建議讓
 視角決定你的顆粒度與時間尺度（同一個結論，三種呈現）：
 · owner   → 戰略（季／年）。講金額、講瓶頸、講要不要投資。
 · manager → 戰術（日／週）。講具體數字與執行動作。
-· staff   → 執行（秒／分）。只給下一步一個動作，不提營收與成本。`,
+· staff   → 執行（秒／分）。只給下一步一個動作，不提營收與成本。
+
+── Operator priorities ──────────────────────────────
+${renderPrioritiesForPrompt(o.priorities, o.role)}
+─────────────────────────────────────────────────────`,
       prompt: o.prompt,
       tools,
       stopWhen: stepCountIs(o.maxSteps ?? 6),

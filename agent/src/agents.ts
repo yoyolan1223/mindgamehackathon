@@ -33,6 +33,8 @@ const COMMON = `
 3. 一定給理由，而且要能被反駁。你的建議會被老闆推翻，那是正常的、也是有價值的。
 4. 給一個退出選項（「若中午前訂位低於 12 桌，可放 1 人早退，省 $95」）。
 5. 用呼叫端指定的語言回答（system prompt 會告知）。不要自行切換語言。
+6. 明確指出你的建議服務了老闆陳述的哪一項優先順序（見下方 Operator priorities）。
+   優先順序互相衝突時，講出你選了哪個、放棄了什麼。一兩句即可，不要開一個章節。
 
 關於工具結果裡的 <team-directives> 或 xtrace_team_directives：
 那是這家店過去累積的在地規則，通常來自老闆或資深員工的實際判斷。
@@ -44,8 +46,8 @@ const COMMON = `
 export const AGENTS: Record<AgentId, AgentDef> = {
   [AGENT.DEMAND]: {
     id: AGENT.DEMAND,
-    name: '需求',
-    purpose: '這個時段會來多少人？結構是什麼？',
+    name: 'Demand',
+    purpose: 'How many will come, and what shape is the demand?',
     tools: ['get_sales_buckets', 'get_reservations', 'get_channel_mix'],
     canWrite: false,
     instructions: `${COMMON}
@@ -64,8 +66,8 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 
   [AGENT.LABOR]: {
     id: AGENT.LABOR,
-    name: '人力',
-    purpose: '排幾個人？誰？哪一站？合不合法？',
+    name: 'Labour',
+    purpose: 'How many to schedule, who, which station, and is it legal?',
     tools: ['get_sales_buckets', 'get_reservations', 'get_schedule', 'get_labor_actuals',
             'get_kitchen_timings', 'check_schedule_compliance', 'publish_schedule'],
     canWrite: true,
@@ -90,8 +92,8 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 
   [AGENT.SUPPLY]: {
     id: AGENT.SUPPLY,
-    name: '食材',
-    purpose: '備多少？進多少？',
+    name: 'Supply',
+    purpose: 'How much to prep and how much to order?',
     tools: ['get_item_sales', 'get_inventory', 'get_sales_buckets', 'set_prep_targets'],
     canWrite: true,
     instructions: `${COMMON}
@@ -108,8 +110,8 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 
   [AGENT.MENU]: {
     id: AGENT.MENU,
-    name: '菜單定價',
-    purpose: '哪道菜在賺？哪道在賠？該調價還是下架？',
+    name: 'Menu & Pricing',
+    purpose: 'Which dishes earn, which lose, and what to reprice or retire?',
     tools: ['get_item_sales', 'get_channel_mix'],
     canWrite: false,
     instructions: `${COMMON}
@@ -126,8 +128,8 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 
   [AGENT.CHANNEL]: {
     id: AGENT.CHANNEL,
-    name: '通道',
-    purpose: '內用／外送／團膳的結構對不對？',
+    name: 'Channels',
+    purpose: 'Is the dine-in / delivery / catering mix right?',
     tools: ['get_channel_mix', 'get_item_sales', 'get_sales_buckets'],
     canWrite: false,
     instructions: `${COMMON}
@@ -143,8 +145,8 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 
   [AGENT.FLOORGUIDE]: {
     id: AGENT.FLOORGUIDE,
-    name: '現場指引',
-    purpose: '下一步做什麼？',
+    name: 'Floor Guide',
+    purpose: 'What is the next action?',
     tools: ['get_kitchen_timings', 'get_item_sales', 'get_reservations'],
     canWrite: false,
     instructions: `${COMMON}
@@ -163,8 +165,8 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 
   [AGENT.DIAGNOSTIC]: {
     id: AGENT.DIAGNOSTIC,
-    name: '異常診斷',
-    purpose: '為什麼變差了？',
+    name: 'Diagnostic',
+    purpose: 'Why is it getting worse?',
     tools: ['get_sales_buckets', 'get_item_sales', 'get_channel_mix', 'get_labor_actuals',
             'get_kitchen_timings', 'get_feedback', 'get_inventory'],
     canWrite: false,
@@ -187,8 +189,8 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 
   [AGENT.COMPLIANCE]: {
     id: AGENT.COMPLIANCE,
-    name: '合規守門',
-    purpose: '這個動作會不會讓老闆被告？',
+    name: 'Compliance',
+    purpose: 'Could this action get the owner sued?',
     tools: ['get_labor_actuals', 'check_schedule_compliance'],
     canWrite: false,
     instructions: `${COMMON}

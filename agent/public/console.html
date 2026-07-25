@@ -188,6 +188,28 @@
   .gap code{font:11px/1.5 var(--mono);color:var(--risk);background:var(--risk-wash);
             padding:2px 6px;border-radius:3px;flex:none;align-self:flex-start}
 
+  /* ── Onboarding priorities ── */
+  .setup{display:flex;flex-direction:column;gap:22px}
+  .pgroup>h3{margin:0 0 3px;font-size:14px;letter-spacing:-.01em}
+  .pgroup>p{margin:0 0 11px;font-size:12.5px;color:var(--ink-3)}
+  .popts{display:grid;grid-template-columns:repeat(auto-fill,minmax(238px,1fr));gap:9px}
+  .popt{display:flex;gap:10px;align-items:flex-start;text-align:left;cursor:pointer;
+        background:var(--surface);border:1px solid var(--line);border-radius:var(--r-sm);
+        padding:11px 12px;position:relative}
+  .popt:hover{border-color:var(--line-strong)}
+  .popt[aria-pressed="true"]{border-color:var(--brand);background:var(--brand-wash)}
+  .popt .rank{width:20px;height:20px;border-radius:99px;flex:none;display:grid;place-items:center;
+              font:11px/1 var(--mono);border:1px solid var(--line-strong);color:var(--ink-3)}
+  .popt[aria-pressed="true"] .rank{background:var(--brand);border-color:var(--brand);color:#1B1200;
+              font-weight:700}
+  .popt .lb{font-weight:560;font-size:13px;display:block;margin-bottom:3px}
+  .popt .ef{font-size:11.5px;color:var(--ink-3);line-height:1.45}
+  .popt:disabled{opacity:.45;cursor:not-allowed}
+  .pcount{font:11px/1 var(--mono);color:var(--ink-3);margin-left:8px}
+  .prio-summary{display:flex;flex-wrap:wrap;gap:6px}
+  .prio-summary .p{font:11px/1 var(--mono);border:1px solid var(--brand-edge);
+        background:var(--brand-wash);color:var(--brand-ink);padding:5px 9px;border-radius:99px}
+
   .empty{color:var(--ink-3);font-size:13px;padding:22px;text-align:center;
          border:1px dashed var(--line-strong);border-radius:var(--r-sm)}
   .quiet{font-size:11.5px;color:var(--ink-3);line-height:1.55}
@@ -228,6 +250,41 @@
     </nav>
 
     <main>
+      <section class="card" id="setupCard" hidden>
+        <h2>Set up — what this restaurant optimises for<span class="sp"></span>
+            <span class="pill" id="setupStep">step 1 of 1</span></h2>
+        <div class="body">
+          <p class="quiet" style="font-size:13px">
+            A new restaurant has no history for the system to learn from yet. Ranking what you
+            care about is what makes the advice specific to this place from the first day —
+            and it outranks the model's own defaults. Pick up to
+            <strong id="picksN">3</strong> in each group, in order. Click again to remove.
+          </p>
+          <div class="setup" id="setup"></div>
+          <div>
+            <label for="prioNote">Anything the data will not show us (optional)</label>
+            <textarea id="prioNote" placeholder="38 seats in one narrow room — a fourth server is friction, not capacity. The 7 train drops a wave at 19:15."></textarea>
+            <p class="quiet" style="margin-top:6px">
+              Recorded verbatim at the highest precedence. The agents may not contradict it.
+            </p>
+          </div>
+          <div class="actions">
+            <button class="cta" id="savePrio">Save priorities</button>
+            <button class="ghost" id="skipPrio">Skip for now</button>
+            <span class="quiet" id="prioMsg"></span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="prioCard" hidden>
+        <h2>Priorities<span class="sp"></span>
+            <button class="ghost" id="editPrio">Edit</button></h2>
+        <div class="body">
+          <div class="prio-summary" id="prioSummary"></div>
+          <p class="quiet" id="prioNoteShow" hidden></p>
+        </div>
+      </section>
+
       <section class="tiles" id="tiles"></section>
 
       <section class="card">
@@ -337,6 +394,8 @@ const num = (n) => Number(n ?? 0).toLocaleString('en-US');
    invalidated on redeploy. Set CONSOLE_ENABLED=0 to turn the console off. */
 let KEY = (window.__BRAIN__ && window.__BRAIN__.token) || '';
 let STORE = null, AGENTS = [], CURRENT = null, LAST_RUN = null, SNAP = null;
+let PRIO_CATALOG = null, PRIO = null;
+const picks = { restaurant: [], owner: [], manager: [] };
 
 for (const host of document.querySelectorAll('.mark')) {
   host.innerHTML = $('#markTpl').content.firstElementChild.innerHTML;
@@ -374,6 +433,7 @@ async function boot() {
   STORE = Array.isArray(cat.authorized_stores) ? cat.authorized_stores[0] : null;
   renderRail();
   select(AGENTS.find((a) => a.id === 'labor') || AGENTS[0]);
+  loadPriorities();
 
   fetch('/v1/health').then((r) => r.json()).then((h) => {
     $('#healthPill').className = 'pill live';
@@ -418,6 +478,124 @@ function select(a) {
   $('#ask').placeholder = a.purpose;
   $('#resultCard').hidden = true;
   $('#fbCard').hidden = true;
+}
+
+/* ── Onboarding priorities ── */
+async function loadPriorities() {
+  try {
+    const [cat, cur] = await Promise.all([
+      api('/v1/priorities/catalog'),
+      api(`/v1/stores/${encodeURIComponent(STORE)}/priorities`),
+    ]);
+    PRIO_CATALOG = cat;
+    $('#picksN').textContent = cat.picks_per_group;
+    PRIO = cur.priorities;
+    if (cur.configured) showPrioSummary();
+    else openSetup();
+  } catch (e) {
+    console.warn('priorities unavailable', e);
+  }
+}
+
+function openSetup(prefill = true) {
+  $('#setupCard').hidden = false;
+  $('#prioCard').hidden = true;
+  if (prefill && PRIO) {
+    for (const g of ['restaurant', 'owner', 'manager']) picks[g] = [...(PRIO[g] || [])];
+    $('#prioNote').value = PRIO.note || '';
+  }
+  renderSetup();
+  $('#setupCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function renderSetup() {
+  const N = PRIO_CATALOG.picks_per_group;
+  $('#setup').innerHTML = PRIO_CATALOG.groups.map((g) => `
+    <div class="pgroup">
+      <h3>${esc(g.title)}<span class="pcount" id="cnt-${g.id}"></span></h3>
+      <p>${esc(g.blurb)}</p>
+      <div class="popts">
+        ${g.options.map((o) => `
+          <button class="popt" type="button" data-g="${g.id}" data-o="${o.id}" aria-pressed="false">
+            <span class="rank"></span>
+            <span><span class="lb">${esc(o.label)}</span>
+                  <span class="ef">${esc(o.effect)}</span></span>
+          </button>`).join('')}
+      </div>
+    </div>`).join('');
+
+  $('#setup').onclick = (e) => {
+    const b = e.target.closest('.popt');
+    if (!b) return;
+    const { g, o } = b.dataset;
+    const i = picks[g].indexOf(o);
+    if (i >= 0) picks[g].splice(i, 1);
+    else if (picks[g].length < N) picks[g].push(o);
+    paintSetup();
+  };
+  paintSetup();
+}
+
+function paintSetup() {
+  const N = PRIO_CATALOG.picks_per_group;
+  for (const g of ['restaurant', 'owner', 'manager']) {
+    const el = $(`#cnt-${g}`);
+    if (el) el.textContent = `${picks[g].length} / ${N}`;
+  }
+  document.querySelectorAll('.popt').forEach((b) => {
+    const { g, o } = b.dataset;
+    const i = picks[g].indexOf(o);
+    const on = i >= 0;
+    b.setAttribute('aria-pressed', String(on));
+    b.querySelector('.rank').textContent = on ? String(i + 1) : '';
+    b.disabled = !on && picks[g].length >= N;
+  });
+}
+
+$('#savePrio').onclick = async () => {
+  const total = picks.restaurant.length + picks.owner.length + picks.manager.length;
+  if (!total) return ($('#prioMsg').textContent = 'Pick at least one, or skip.');
+  const btn = $('#savePrio');
+  btn.disabled = true; btn.textContent = 'Saving…';
+  try {
+    const r = await api(`/v1/stores/${encodeURIComponent(STORE)}/priorities`, {
+      method: 'PUT',
+      body: JSON.stringify({ ...picks, note: $('#prioNote').value.trim() || undefined,
+                             user_id: $('#userId').value.trim() || 'operator' }),
+    });
+    PRIO = r.priorities;
+    $('#prioMsg').textContent = '';
+    showPrioSummary();
+  } catch (e) {
+    $('#prioMsg').textContent = e.message;
+  } finally {
+    btn.disabled = false; btn.textContent = 'Save priorities';
+  }
+};
+
+$('#skipPrio').onclick = () => { $('#setupCard').hidden = true; };
+$('#editPrio').onclick = () => openSetup(true);
+
+function showPrioSummary() {
+  $('#setupCard').hidden = true;
+  $('#prioCard').hidden = false;
+  const label = (id) => {
+    for (const g of PRIO_CATALOG.groups) {
+      const o = g.options.find((x) => x.id === id);
+      if (o) return o.label;
+    }
+    return id;
+  };
+  const chips = [];
+  for (const g of PRIO_CATALOG.groups) {
+    (PRIO[g.id] || []).forEach((id, i) =>
+      chips.push(`<span class="p">${esc(g.title)} ${i + 1} · ${esc(label(id))}</span>`));
+  }
+  $('#prioSummary').innerHTML = chips.join('') ||
+    '<span class="quiet">None set — the advice will stay generic.</span>';
+  const n = $('#prioNoteShow');
+  if (PRIO.note) { n.hidden = false; n.textContent = `Operator note: "${PRIO.note}"`; }
+  else n.hidden = true;
 }
 
 /* ── Snapshot ── */

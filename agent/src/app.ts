@@ -18,6 +18,7 @@
 import { randomUUID } from 'node:crypto';
 import { BrainService, MemoryRunStore, type ServiceKey, type RunStore } from './service.js';
 import { KvRunStore, resolveKvConfig } from './runstore-kv.js';
+import { resolveSettingsStore, FileSettingsStore, type SettingsStore } from './settings.js';
 import { MockPos, type PosAdapter } from './pos.js';
 import { SimrestoPos } from './simresto.js';
 
@@ -50,7 +51,7 @@ export interface AppConfig {
  */
 const DEFAULT_MODEL = 'claude-sonnet-5';
 
-export function buildApp(opts: { runStore?: RunStore } = {}) {
+export function buildApp(opts: { runStore?: RunStore; settingsStore?: SettingsStore } = {}) {
   const warnings: string[] = [];
   const storeId = process.env.STORE_ID ?? 'golden-wok';
 
@@ -102,6 +103,25 @@ export function buildApp(opts: { runStore?: RunStore } = {}) {
     warnings.push('BRAIN_KEY_POS 未設，正在使用公開的示範 key。上線前務必換掉。');
   }
 
+  // 設定（priorities）：同樣的持久化問題，同樣的解法
+  let settings = opts.settingsStore;
+  if (!settings) {
+    const r = resolveSettingsStore();
+    if (r.kind === 'kv') {
+      settings = r.store;
+    } else if (process.env.VERCEL) {
+      // 沒有 KV 時退到 /tmp：同一個 warm 實例內保得住，冷啟動才會遺失。
+      // 比純記憶體好（一次 demo 通常在同一個實例內完成），但不是真正的持久化。
+      settings = new FileSettingsStore('/tmp/brain-settings.json');
+      warnings.push(
+        '沒有 KV：優先順序寫在 /tmp，同一個實例內有效，冷啟動後會遺失。' +
+        '加一個 Upstash Redis 就會自動改用 KV（程式碼不用改）。',
+      );
+    } else {
+      settings = r.store;
+    }
+  }
+
   const model = process.env.BRAIN_MODEL ?? DEFAULT_MODEL;
   const maxSteps = Number(process.env.BRAIN_MAX_STEPS ?? 6);
 
@@ -111,6 +131,7 @@ export function buildApp(opts: { runStore?: RunStore } = {}) {
     storeGroups: { [storeId]: process.env.STORE_GROUP_ID ?? '' },
     defaultModel: model,
     defaultMaxSteps: maxSteps,
+    settings,
     onWebhook: async (event, payload) => {
       console.log(`[webhook] ${event} ${JSON.stringify(payload).slice(0, 200)}`);
     },

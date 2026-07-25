@@ -10,3 +10,4 @@ node_modules/
 *.log
 .runs.json
 .vercel
+.settings.json
