@@ -83,8 +83,9 @@ export const AGENTS: Record<AgentId, AgentDef> = {
 2. 提出班表後，必須呼叫 check_schedule_compliance。
 3. 只有 blocked=false 才能 publish_schedule。被拒絕時不要重試同一份，去修正。
 
-加州要點：每日超 8 小時就加班（不是每週 40 小時）、第 5 小時前必須排休息、
-連續第 7 天加倍、小費不能折抵最低工資。`,
+工時規則因州而異，**不要憑記憶套用**。你的 system prompt 會告知本店的管轄地與
+該州的實際門檻，只用那組數字。check_schedule_compliance 的回傳也會帶 jurisdiction，
+若它與你以為的不同，以它為準並在建議中指出這件事。`,
   },
 
   [AGENT.SUPPLY]: {

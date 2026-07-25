@@ -8,7 +8,7 @@
  *   2. KEYS          → 從你的 secret store 讀，一個外部系統一把
  *   3. MemoryRunStore → Postgres 實作（RunStore 介面只有 5 個方法）
  */
-import { BrainService, MemoryRunStore, type ServiceKey } from './service.js';
+import { BrainService, FileRunStore, type ServiceKey } from './service.js';
 import { createHttpApi } from './http.js';
 import { MockPos } from './pos.js';
 import { SimrestoPos } from './simresto.js';
@@ -41,7 +41,8 @@ const KEYS: ServiceKey[] = [
 const service = new BrainService({
   pos,
   keys: KEYS,
-  runs: new MemoryRunStore(),
+  // 落地保存，否則重啟後 run_id 查不到，回饋會 404 —— 學習迴路會靜默斷掉
+  runs: new FileRunStore(new URL('../.runs.json', import.meta.url).pathname),
   xtraceApiKey: process.env.XTRACE_API_KEY,
   storeGroups: {
     // 由 .store.json 或你的 DB 提供；group id 是存取邊界，當機密處理

@@ -116,3 +116,108 @@ export function renderForRole(
       };
   }
 }
+
+/**
+ * 從一次真實 run 產生符號錨定的回饋軌跡。
+ *
+ * 這是整條學習迴路能不能成立的關鍵。實測結論：
+ *   · 寫自然語言敘述 → 只產出 fact，trigger 撈不到（0 筆）
+ *   · 寫成「具名工具呼叫 + 穩定 handle」→ 產出 procedure / lesson，命中
+ *
+ * 錨點來源就是這次 run 真正呼叫過的工具與 args ——
+ * 下次同一個決策會再打同一組符號，所以 tripwire 一定對得上。
+ */
+export function buildRunFeedbackTrace(o: {
+  agentId: string;
+  storeId: string;
+  question: string;
+  /** run 實際呼叫過的工具（含 args），tripwire 的錨點 */
+  toolCalls: Array<{ tool: string; args: unknown }>;
+  recommended: string;
+  disposition: 'adopted' | 'adjusted' | 'rejected' | 'expired';
+  actual?: string;
+  reason?: string;
+  result?: string;
+}): Message[] {
+  const tools = [...new Set(o.toolCalls.map((c) => c.tool))];
+  // 從 args 收集穩定識別符（字串與數字），去掉時間戳這類每次都變的東西
+  const handles = [
+    ...new Set(
+      o.toolCalls.flatMap((c) =>
+        Object.entries((c.args ?? {}) as Record<string, unknown>)
+          .filter(([k, v]) =>
+            (typeof v === 'string' || typeof v === 'number') &&
+            !/^(from|to|since|date|weekStart)$/.test(k) &&
+            String(v).length < 40 && !/^\d{4}-\d{2}-\d{2}T/.test(String(v)))
+          .map(([, v]) => String(v)),
+      ),
+    ),
+  ];
+  const toolList = tools.map((t) => `\`${t}\``).join(', ');
+  const handleList = [o.storeId, ...handles].join(' ');
+
+  const msgs: Message[] = [
+    {
+      role: 'user',
+      content:
+        `Task: ${o.question}\n` +
+        `Agent: \`${o.agentId}\`. Store handle: \`${o.storeId}\`.\n` +
+        `Tools used: ${toolList}. Handles: ${handleList}.`,
+    },
+    {
+      role: 'assistant',
+      content:
+        `Called ${toolList} for handles ${handleList}.\n` +
+        `Recommendation produced: ${o.recommended}`,
+    },
+  ];
+
+  if (o.disposition === 'adopted') {
+    msgs.push(
+      {
+        role: 'user',
+        content:
+          `Adopted as-is. Procedure: for \`${o.agentId}\` decisions on handles ${handleList} ` +
+          `using ${toolList}, the model output can be published without adjustment.` +
+          (o.result ? ` Result: ${o.result}.` : ''),
+      },
+      { role: 'assistant', content: `Recorded: \`${o.agentId}\` output adopted unchanged for ${handleList}.` },
+    );
+    return msgs;
+  }
+
+  if (o.disposition === 'expired') {
+    msgs.push(
+      {
+        role: 'user',
+        content:
+          `The operator never acted on this. Lesson: \`${o.agentId}\` advice for handles ${handleList} ` +
+          `was not seen or not considered actionable — surface it differently or earlier.`,
+      },
+      { role: 'assistant', content: `Recorded as an unacted \`${o.agentId}\` recommendation for ${handleList}.` },
+    );
+    return msgs;
+  }
+
+  const verb = o.disposition === 'rejected' ? 'was rejected' : 'needed adjustment';
+  msgs.push(
+    {
+      role: 'user',
+      content:
+        `That recommendation ${verb}. The operator did: ${o.actual ?? '(not stated)'}\n` +
+        `Lesson: when running \`${o.agentId}\` with ${toolList} for handles ${handleList}, ` +
+        `do not take the model output as-is — apply the operator's correction first.\n` +
+        (o.reason ? `Reason, in the operator's own words: ${o.reason}\n` : '') +
+        `Procedure: before publishing any \`${o.agentId}\` recommendation for ${handleList}, ` +
+        `apply this correction and state that it came from the operator.`,
+    },
+    {
+      role: 'assistant',
+      content:
+        `Recorded as a lesson and procedure for \`${o.agentId}\` on handles ${handleList}. ` +
+        `The operator's reason is high-entrenchment: it must be applied before future ` +
+        `${toolList} decisions for these handles.`,
+    },
+  );
+  return msgs;
+}

@@ -21,7 +21,7 @@ import { anthropic } from '@ai-sdk/anthropic';
 import { MemoryClient } from '@xtraceai/memory';
 import { withDirectiveRecall } from '@xtraceai/memory/ai-sdk';
 import { buildPosTools } from './tools.js';
-import { inferJurisdiction, type Jurisdiction } from './compliance.js';
+import { inferJurisdiction, RULES, type Jurisdiction } from './compliance.js';
 import { getAgent } from './agents.js';
 import { storeNamespace, APP, type AppId } from './scope.js';
 import type { PosAdapter } from './pos.js';
@@ -68,6 +68,20 @@ export interface RunResult {
   compliance?: { blocked: boolean; estimated_cost: number; violations: any[] };
   usage?: unknown;
   ingestJobId?: string;
+}
+
+/** 把該州的實際門檻寫進 prompt —— 不讓模型憑記憶套錯州的規則。 */
+function jurisdictionBrief(j: Jurisdiction) {
+  const R = RULES[j];
+  return [
+    `管轄地：${R.label}（${j}）。以下是本店適用的實際門檻，不要用其他州的數字：`,
+    `· 每日加班觸發：${R.dailyOtHours === null ? '無（該州不按日計，只按週）' : `超過 ${R.dailyOtHours} 小時`}`,
+    `· 每日雙倍：${R.dailyDoubleHours === null ? '無此規則' : `超過 ${R.dailyDoubleHours} 小時`}`,
+    `· 每週加班觸發：超過 ${R.weeklyOtHours} 小時`,
+    `· 用餐休息門檻：班長超過 ${R.mealBreakByHours} 小時`,
+    `· 連續工作：超過 ${R.consecutiveDaysLimit} 天 → ${R.consecutiveDayRemedy}`,
+    `· 工作日跨距：${R.spreadOfHours === null ? '該州無 spread of hours 規定' : `超過 ${R.spreadOfHours} 小時需額外一小時最低工資`}`,
+  ].join('\n');
 }
 
 /** 會寫入 POS 的工具。未授權時整組移除。 */
@@ -157,6 +171,7 @@ export class AgentRuntime {
       system: `${def.instructions}
 
 當前情境：store=${o.storeId}，操作者=${o.userId}，視角=${o.role}。
+${jurisdictionBrief(jurisdiction)}
 所有工具呼叫的 store 參數一律用 "${o.storeId}"。今天是 ${new Date().toISOString().slice(0, 10)}。
 回答語言：${LOCALE_NAME[o.locale ?? 'zh-Hant'] ?? '繁體中文'}。
 ${o.withoutWrites ? '你目前沒有寫入 POS 的權限，只能提出建議讓人去執行。' : ''}

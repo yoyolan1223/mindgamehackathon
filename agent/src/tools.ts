@@ -25,7 +25,10 @@ export function buildPosTools(pos: PosAdapter, jurisdiction: Jurisdiction) {
   return {
     // ── 讀取 ────────────────────────────────────────────────
     get_sales_buckets: tool({
-      description: '分時段客數與淨營收。做需求預測與排班的基礎資料。',
+      description:
+        '分時段的「單數」與淨營收。做需求預測與排班的基礎資料。' +
+        '⚠ 若平台沒有 party_size 欄位，covers 等於「訂單/帳單數」而非「來客人數」—— ' +
+        '一桌四人只會算 1。排班時要換算，不要直接把 covers 當人數。',
       inputSchema: Range,
       execute: async ({ store, from, to }) => pos.getSalesBuckets(store, from, to),
     }),

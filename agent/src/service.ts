@@ -12,6 +12,7 @@
  *   · 把 ServiceError 以外的例外收斂成有型別的錯誤
  */
 import { randomUUID } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
 import {
   CONTRACT_VERSION,
   ServiceError,
@@ -23,6 +24,7 @@ import {
 import { AgentRuntime } from './runtime.js';
 import { AGENTS, listAgents } from './agents.js';
 import { StoreBrain } from './brain.js';
+import { buildRunFeedbackTrace } from './trace.js';
 import { auditActuals, summarize, inferJurisdiction, RULES } from './compliance.js';
 import type { PosAdapter } from './pos.js';
 import type { AgentId } from './scope.js';
@@ -62,6 +64,52 @@ export interface RunStore {
   byIdempotency(key: string): Promise<RunRecord | undefined>;
   linkIdempotency(key: string, runId: string): Promise<void>;
   markFeedback(runId: string): Promise<void>;
+}
+
+/**
+ * 檔案持久化。
+ *
+ * 為什麼需要：run 紀錄若只放記憶體，process 一重啟就找不到 run_id，
+ * 回饋會拿到 404 —— 而回饋是系統唯一的學習來源，斷掉是靜默的。
+ * 正式環境換 Postgres（介面只有 5 個方法），但預設不該是「重啟即遺失」。
+ */
+export class FileRunStore implements RunStore {
+  private runs = new Map<string, RunRecord>();
+  private idem = new Map<string, string>();
+  private ready: Promise<void>;
+
+  constructor(private path: string) {
+    this.ready = this.load();
+  }
+  private async load() {
+    try {
+      const raw = await readFile(this.path, 'utf8');
+      const d = JSON.parse(raw) as { runs: RunRecord[]; idem: [string, string][] };
+      for (const r of d.runs ?? []) this.runs.set(r.run_id, r);
+      for (const [k, v] of d.idem ?? []) this.idem.set(k, v);
+    } catch {
+      /* 首次啟動沒有檔案，正常 */
+    }
+  }
+  private async flush() {
+    await writeFile(
+      this.path,
+      JSON.stringify({ runs: [...this.runs.values()], idem: [...this.idem.entries()] }, null, 2),
+    );
+  }
+  async put(r: RunRecord) { await this.ready; this.runs.set(r.run_id, r); await this.flush(); }
+  async get(id: string) { await this.ready; return this.runs.get(id); }
+  async byIdempotency(k: string) {
+    await this.ready;
+    const id = this.idem.get(k);
+    return id ? this.runs.get(id) : undefined;
+  }
+  async linkIdempotency(k: string, runId: string) { await this.ready; this.idem.set(k, runId); await this.flush(); }
+  async markFeedback(id: string) {
+    await this.ready;
+    const r = this.runs.get(id);
+    if (r) { r.feedback_received = true; await this.flush(); }
+  }
 }
 
 export class MemoryRunStore implements RunStore {
@@ -188,6 +236,10 @@ export class BrainService {
     if (inv.some((i) => i.shelfLifeDays === -1)) {
       gaps.push({ field: 'inventory.shelf_life', impact: 'Cannot separate stockpileable dry goods from perishables — prep and purchasing logic must not treat them alike' });
     }
+    gaps.push({
+      field: 'order.party_size',
+      impact: 'No guest count on orders — "covers" is really check count, so a table of four reads as one. Staffing must convert, not read it literally',
+    });
     const resv = await pos.getReservations(storeId, to.slice(0, 10));
     if (!resv.length) {
       gaps.push({ field: 'reservations', impact: 'No 24–72 hour short-horizon demand correction signal — forecasts rely on history alone' });
@@ -392,17 +444,25 @@ export class BrainService {
       apiKey: this.opts.xtraceApiKey,
     });
 
-    // expired 也要記 —— 建議沒被看見本身就是訊號
-    const job = await brain.recordOutcome({
-      userId: req.context.user_id,
-      convId: `fb-${req.run_id}`,
+    // ⚠ 必須用符號錨定的軌跡寫入，不能用自然語言敘述 ——
+    // 實測：散文只產出 fact，trigger 撈不到；帶工具名與 handle 才會產出
+    // procedure / lesson。錨點取自這次 run 真正呼叫過的工具與 args。
+    const messages = buildRunFeedbackTrace({
       agentId: run.agent,
-      decision: run.input,
-      recommended: run.response?.output?.slice(0, 500) ?? '(未取得)',
-      disposition: req.disposition === 'expired' ? 'rejected' : req.disposition,
+      storeId: req.context.store_id,
+      question: run.input,
+      toolCalls: run.response?.tool_calls ?? [],
+      recommended: run.response?.output?.slice(0, 700) ?? '(not captured)',
+      disposition: req.disposition,
       actual: req.actual,
       reason: req.reason,
       result: req.result,
+    });
+
+    const job = await brain.learn(messages, {
+      userId: req.context.user_id,
+      convId: `fb-${req.run_id}`,
+      agentId: run.agent,
     });
 
     await this.runs.markFeedback(req.run_id);
