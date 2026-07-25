@@ -15,6 +15,7 @@
  *   STORE_GROUP_ID      XTrace group id（存取邊界，當機密處理）
  *   KV_REST_API_URL/TOKEN 或 UPSTASH_REDIS_REST_URL/TOKEN → 持久化 run 紀錄
  */
+import { randomUUID } from 'node:crypto';
 import { BrainService, MemoryRunStore, type ServiceKey, type RunStore } from './service.js';
 import { KvRunStore, resolveKvConfig } from './runstore-kv.js';
 import { MockPos, type PosAdapter } from './pos.js';
@@ -28,6 +29,17 @@ export interface AppConfig {
   maxSteps: number;
   persistence: 'kv' | 'memory' | 'file';
   warnings: string[];
+  /**
+   * Operator console 專用的臨時 token。
+   *
+   * 為什麼另外發一把：console 是同源的靜態頁，需要一個能呼叫 /v1/* 的憑證。
+   * 直接把 BRAIN_KEY_POS 印進頁面會洩漏真實整合方的 key，所以改發一把
+   * 每次啟動都不同、重新部署即失效的 token，權限與範圍一樣受限於同一個 store。
+   *
+   * 取捨要說清楚：拿到這個網址的人都能讀到它，也就能驅動 agent（會消耗
+   * Anthropic 額度）。要對外關閉就設 CONSOLE_ENABLED=0，console 會退回手動輸入 key。
+   */
+  consoleToken?: string;
 }
 
 /**
@@ -58,7 +70,8 @@ export function buildApp(opts: { runStore?: RunStore } = {}) {
 
   // 儲存：沒有 KV 就會在 serverless 上失去回饋能力，必須吵出來
   let runs = opts.runStore;
-  let persistence: AppConfig['persistence'] = 'memory';
+  // 呼叫端自帶 store（本機的 FileRunStore）時就照實標示，不要誤報成 memory
+  let persistence: AppConfig['persistence'] = runs ? 'file' : 'memory';
   if (!runs) {
     const kv = resolveKvConfig();
     if (kv) {
@@ -79,6 +92,12 @@ export function buildApp(opts: { runStore?: RunStore } = {}) {
     { key: process.env.BRAIN_KEY_POS ?? 'demo_pos_key', caller: 'menusifu-pos', stores: [storeId], canWrite: true },
     { key: process.env.BRAIN_KEY_READONLY ?? 'demo_readonly_key', caller: 'partner-dashboard', stores: [storeId], canWrite: false },
   ];
+
+  const consoleEnabled = process.env.CONSOLE_ENABLED !== '0';
+  const consoleToken = consoleEnabled ? `con_${randomUUID().replace(/-/g, '')}` : undefined;
+  if (consoleToken) {
+    keys.push({ key: consoleToken, caller: 'operator-console', stores: [storeId], canWrite: true });
+  }
   if (process.env.VERCEL && !process.env.BRAIN_KEY_POS) {
     warnings.push('BRAIN_KEY_POS 未設，正在使用公開的示範 key。上線前務必換掉。');
   }
@@ -100,7 +119,7 @@ export function buildApp(opts: { runStore?: RunStore } = {}) {
   const config: AppConfig = {
     storeId, posLabel,
     storeLabel: useMock ? 'Demo Sichuan SV' : 'simresto store',
-    model, maxSteps, persistence, warnings,
+    model, maxSteps, persistence, warnings, consoleToken,
   };
   return { service, config };
 }

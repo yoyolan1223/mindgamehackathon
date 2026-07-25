@@ -196,12 +196,6 @@
   pre{font:11.5px/1.6 var(--mono);white-space:pre-wrap;color:var(--ink-2);background:var(--sunken);
       padding:11px;border-radius:var(--r-sm);max-height:280px;overflow:auto;margin:9px 0 0}
 
-  /* ── Auth gate ── */
-  .gate{max-width:440px;margin:64px auto;padding:22px}
-  .gate .mark{width:36px;height:36px;border-radius:9px;margin-bottom:16px}
-  .gate .mark svg{width:24px;height:24px}
-  .gate h1{font-size:19px;margin:0 0 6px;letter-spacing:-.015em}
-  .gate p{color:var(--ink-2);font-size:13px;margin:0 0 18px}
 </style>
 </head>
 <body>
@@ -215,27 +209,8 @@
   </svg></span>
 </template>
 
-<!-- Auth gate -->
-<section id="gate" class="gate card" hidden>
-  <div class="body">
-    <span class="mark" aria-hidden="true"></span>
-    <h1>Decision Brain</h1>
-    <p>Paste a service key to connect. Each integrating system gets its own key,
-       scoped to the stores it may read and whether it may write back.</p>
-    <label for="keyIn">Service key</label>
-    <input id="keyIn" type="text" placeholder="demo_pos_key" autocomplete="off" spellcheck="false">
-    <div class="actions" style="margin-top:14px">
-      <button class="cta" id="connect">Connect</button>
-      <span class="quiet" id="gateMsg"></span>
-    </div>
-    <p class="quiet" style="margin-top:16px">
-      Stored in this tab only (sessionStorage). Never written to disk.
-    </p>
-  </div>
-</section>
-
 <!-- App -->
-<div id="app" hidden>
+<div id="app">
   <header class="top">
     <span class="mark" aria-hidden="true"></span>
     <span class="wordmark">Decision Brain <span>/ operator console</span></span>
@@ -244,7 +219,7 @@
     <span class="pill" id="posPill">—</span>
     <span class="pill" id="healthPill"><span class="dot"></span> checking</span>
     <button class="ghost" id="themeBtn">Theme</button>
-    <button class="ghost" id="signOut">Sign out</button>
+    <span class="pill" id="posPill2" hidden></span>
   </header>
 
   <div class="shell">
@@ -356,7 +331,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) =>
 const money = (n) => '$' + Number(n ?? 0).toLocaleString('en-US', { maximumFractionDigits: 0 });
 const num = (n) => Number(n ?? 0).toLocaleString('en-US');
 
-let KEY = sessionStorage.getItem('brainKey') || '';
+/*__BRAIN_BOOTSTRAP__*/
+/* The server injects a short-lived console token above, so there is no sign-in
+   step. It is scoped to the same store as any integrating system and is
+   invalidated on redeploy. Set CONSOLE_ENABLED=0 to turn the console off. */
+let KEY = (window.__BRAIN__ && window.__BRAIN__.token) || '';
 let STORE = null, AGENTS = [], CURRENT = null, LAST_RUN = null, SNAP = null;
 
 for (const host of document.querySelectorAll('.mark')) {
@@ -383,28 +362,16 @@ async function api(path, opts = {}) {
 }
 
 /* ── Boot ── */
-function showGate(msg = '') {
-  $('#gate').hidden = false; $('#app').hidden = true;
-  $('#gateMsg').textContent = msg;
-  $('#keyIn').value = KEY;
-  $('#keyIn').focus();
+function fatal(msg) {
+  document.querySelector('main').innerHTML =
+    `<div class="card"><div class="body"><div class="outcome err"><span>⚠</span>
+     <span><b>Cannot reach the brain</b>${esc(msg)}</span></div></div></div>`;
 }
-$('#connect').onclick = async () => {
-  KEY = $('#keyIn').value.trim();
-  if (!KEY) return ($('#gateMsg').textContent = 'Enter a key.');
-  $('#gateMsg').textContent = 'Connecting…';
-  try { await boot(); sessionStorage.setItem('brainKey', KEY); }
-  catch (e) { showGate(e.status === 401 ? 'That key was rejected.' : e.message); }
-};
-$('#keyIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#connect').click(); });
-$('#signOut').onclick = () => { sessionStorage.removeItem('brainKey'); KEY = ''; showGate('Signed out.'); };
 
 async function boot() {
   const cat = await api('/v1/catalog');
   AGENTS = cat.agents;
   STORE = Array.isArray(cat.authorized_stores) ? cat.authorized_stores[0] : null;
-  $('#gate').hidden = true; $('#app').hidden = false;
-
   renderRail();
   select(AGENTS.find((a) => a.id === 'labor') || AGENTS[0]);
 
@@ -645,8 +612,8 @@ $('#sendFb').onclick = async () => {
 };
 
 /* ── Start ── */
-if (KEY) boot().catch((e) => showGate(e.status === 401 ? 'Stored key was rejected.' : e.message));
-else showGate();
+if (!KEY) fatal('The console token was not injected. Check CONSOLE_ENABLED.');
+else boot().catch((e) => fatal(e.message));
 </script>
 </body>
 </html>

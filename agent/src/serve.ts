@@ -20,7 +20,7 @@ const { service, config } = buildApp(
     : { runStore: new FileRunStore(new URL('../.runs.json', import.meta.url).pathname) },
 );
 
-createHttpApi(service).listen(PORT, () => {
+createHttpApi(service, { consoleToken: config.consoleToken }).listen(PORT, () => {
   console.log(`\n\u25b8 MenuSifu Decision Brain API  http://localhost:${PORT}`);
   console.log(`  HTTP   GET  /v1/catalog \u00b7 POST /v1/invoke \u00b7 POST /v1/feedback`);
   console.log(`  MCP    POST /mcp`);
@@ -29,7 +29,8 @@ createHttpApi(service).listen(PORT, () => {
   console.log(`  UI     GET  /            (operator console)\n`);
   console.log(`  POS    ${config.posLabel}`);
   console.log(`  Model  ${config.model} \u00b7 max ${config.maxSteps} steps`);
-  console.log(`  Runs   ${config.persistence}\n`);
+  console.log(`  Runs   ${config.persistence}`);
+  console.log(`  Console ${config.consoleToken ? '免登入（伺服器注入臨時 token）' : '需手動輸入 key（CONSOLE_ENABLED=0）'}\n`);
   for (const w of config.warnings) console.log(`  \u26a0 ${w}`);
   if (config.warnings.length) console.log('');
 });

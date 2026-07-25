@@ -84,7 +84,7 @@ const readJson = (req: IncomingMessage) =>
  * 本機用 createHttpApi 包成 server；Vercel 上由 api/index.ts 直接當 function 用。
  * 兩邊共用同一份路由，所以行為不會分歧。
  */
-export function createRequestHandler(service: BrainService) {
+export function createRequestHandler(service: BrainService, bootstrap?: { consoleToken?: string }) {
   const send = (res: ServerResponse, code: number, body: unknown, reqId: string) => {
     res.writeHead(code, {
       'content-type': 'application/json; charset=utf-8',
@@ -115,7 +115,12 @@ export function createRequestHandler(service: BrainService) {
     try {
       // Operator console（靜態頁；它自己會向使用者要 service key）
       if ((path === '/' || path === '/console') && req.method === 'GET') {
-        const html = await loadConsole();
+        // 注入 console 專用 token，使用者不必手動輸入。
+        // 注入的是臨時 token，不是真實整合方的 key。
+        const html = (await loadConsole()).replace(
+          '/*__BRAIN_BOOTSTRAP__*/',
+          `window.__BRAIN__=${JSON.stringify({ token: bootstrap?.consoleToken ?? null })};`,
+        );
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return void res.end(html);
       }
@@ -196,6 +201,6 @@ export function createRequestHandler(service: BrainService) {
 }
 
 /** 本機開發用：把 handler 包成一個真的 HTTP server。 */
-export function createHttpApi(service: BrainService) {
-  return createServer(createRequestHandler(service));
+export function createHttpApi(service: BrainService, bootstrap?: { consoleToken?: string }) {
+  return createServer(createRequestHandler(service, bootstrap));
 }
