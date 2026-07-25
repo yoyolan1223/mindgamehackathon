@@ -131,7 +131,17 @@ export function auditActuals(actuals: LaborActual[]): Violation[] {
     return actuals.flatMap((a) => {
     const h = hours(a.clockIn, a.clockOut);
     const out: Violation[] = [];
-    if (h > RULES.mealBreakByHours && !a.mealBreakTaken) {
+    if (h > RULES.mealBreakByHours && a.mealBreakTaken === null) {
+      // 平台沒有這個欄位 → 無法驗證。這是整合缺口，不是違規事實。
+      out.push({
+        severity: 'warn',
+        code: 'meal_break_unverifiable',
+        employeeId: a.employeeId,
+        message:
+          `已工作 ${h.toFixed(1)} 小時，但平台未提供用餐休息紀錄欄位，無法證明有給休息。` +
+          `一旦被告，舉證責任在雇主 —— 這個欄位缺失本身就是風險。建議要求平台補上。`,
+      });
+    } else if (h > RULES.mealBreakByHours && a.mealBreakTaken === false) {
       out.push({
         severity: 'block',
         code: 'meal_break_missed',

@@ -37,8 +37,12 @@ export interface LaborActual {
   clockIn: string;
   clockOut: string;
   hourlyRate: number;
-  /** 是否有記錄到用餐休息 —— 加州訴訟的關鍵欄位 */
-  mealBreakTaken: boolean;
+  /**
+   * 是否有記錄到用餐休息 —— 加州訴訟的關鍵欄位。
+   * null = 平台沒有提供這個欄位，「無法驗證」。
+   * 不要用 false 代替 null：那會把「查不到」謊報成「確定違規」。
+   */
+  mealBreakTaken: boolean | null;
 }
 
 export interface Feedback {
@@ -73,6 +77,7 @@ export interface PosAdapter {
   /** 現行班表 */
   getSchedule(storeId: string, weekStart: string): Promise<Shift[]>;
   /** 庫存現況 */
+  /** shelfLifeDays 為 -1 表示平台未提供保存期，備料邏輯必須據此降低把握度。 */
   getInventory(storeId: string): Promise<Array<{ sku: string; name: string; onHand: number; unit: string; shelfLifeDays: number }>>;
   /** 訂位與候位 */
   getReservations(storeId: string, date: string): Promise<Array<{ at: string; partySize: number; status: 'booked' | 'seated' | 'no_show' }>>;
