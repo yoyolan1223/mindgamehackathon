@@ -1,0 +1,9 @@
+# The Node agent is a separate Vercel project (agent/vercel.json)
+agent/
+
+# Local-only
+.venv/
+data/
+__pycache__/
+*.pyc
+.pytest_cache/

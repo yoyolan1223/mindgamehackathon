@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 
-from app.database import Base, engine
+from app.config import AUTOSEED
+from app.database import Base, SessionLocal, engine
 from app.routers import (
     actions,
     benefits,
@@ -31,6 +32,33 @@ app = FastAPI(
 @app.on_event("startup")
 def on_startup():
     Base.metadata.create_all(bind=engine)
+    if AUTOSEED:
+        _seed_if_empty()
+
+
+def _seed_if_empty() -> None:
+    """Populate an empty database once, in-process.
+
+    Needed on serverless: the writable filesystem is /tmp, which starts empty on
+    every cold start, and there is no deploy step that can run the seed script.
+    Deterministic seed means the data is identical on each cold start.
+
+    Caveat worth knowing: rows written after boot (notably POST /v1/actions) live
+    only for the lifetime of that instance.
+    """
+    from app.models import Restaurant
+
+    session = SessionLocal()
+    try:
+        if session.query(Restaurant).first() is not None:
+            return
+    finally:
+        session.close()
+
+    from seed.seed import run as run_seed
+
+    run_seed("struggling", reset=False)
+    print("[simresto] seeded empty database (struggling scenario)")
 
 
 app.include_router(restaurant.router, prefix="/v1")
