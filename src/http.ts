@@ -1,0 +1,141 @@
+/**
+ * HTTP transport。任何語言的系統都能接。
+ *
+ *   GET  /v1/catalog                 有哪些 agent、這把 key 能存取哪些店
+ *   POST /v1/invoke                  呼叫 agent（同步或非同步）
+ *   GET  /v1/runs/:run_id            查非同步結果
+ *   POST /v1/feedback                回報處置 ← 整合的必要部分
+ *   GET  /v1/health                  存活探測
+ *   GET  /v1/openapi.json            機器可讀的介面描述
+ *
+ * 表頭：
+ *   Authorization: Bearer <service key>   必填
+ *   Idempotency-Key: <uuid>               寫入類請求強烈建議
+ *   X-Request-Id: <uuid>                  選填，會回寫到錯誤與日誌
+ */
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import {
+  CONTRACT_VERSION, InvokeRequest, FeedbackRequest, ServiceError,
+  IDEMPOTENCY_HEADER, REQUEST_ID_HEADER,
+} from './contract.js';
+import type { BrainService } from './service.js';
+import { openApiSpec } from './openapi.js';
+import { handleMcp } from './mcp.js';
+
+const MAX_BODY = 1_000_000;
+
+const readJson = (req: IncomingMessage) =>
+  new Promise<unknown>((resolve, reject) => {
+    let size = 0;
+    const chunks: Buffer[] = [];
+    req.on('data', (c: Buffer) => {
+      size += c.length;
+      if (size > MAX_BODY) { reject(new ServiceError('invalid_request', 'body 過大')); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (!chunks.length) return resolve({});
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch { reject(new ServiceError('invalid_request', 'body 不是合法 JSON')); }
+    });
+    req.on('error', reject);
+  });
+
+export function createHttpApi(service: BrainService) {
+  const send = (res: ServerResponse, code: number, body: unknown, reqId: string) => {
+    res.writeHead(code, {
+      'content-type': 'application/json; charset=utf-8',
+      [REQUEST_ID_HEADER]: reqId,
+      'cache-control': 'no-store',
+    });
+    res.end(JSON.stringify(body));
+  };
+
+  const fail = (res: ServerResponse, e: unknown, reqId: string) => {
+    const err = e instanceof ServiceError ? e : new ServiceError('internal', (e as Error).message);
+    if (err.code === 'internal') console.error(`[${reqId}]`, e);
+    send(res, err.status, {
+      contract_version: CONTRACT_VERSION,
+      error: {
+        code: err.code, message: err.message,
+        retryable: err.retryable, request_id: reqId,
+        ...(err.details ? { details: err.details } : {}),
+      },
+    }, reqId);
+  };
+
+  return createServer(async (req, res) => {
+    const reqId = (req.headers[REQUEST_ID_HEADER] as string) || randomUUID();
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    try {
+      if (path === '/v1/health') {
+        return send(res, 200, { status: 'ok', contract_version: CONTRACT_VERSION }, reqId);
+      }
+      if (path === '/v1/openapi.json') {
+        return send(res, 200, openApiSpec(), reqId);
+      }
+
+      // MCP transport：同一個 service，行為與 HTTP 一致
+      if (path === '/mcp' && req.method === 'POST') {
+        return void (await handleMcp(service, req, res, await readJson(req)));
+      }
+      if (path === '/mcp') {
+        // MCP host 有時會先 GET 探測 SSE；我們只支援 POST
+        res.writeHead(405, { allow: 'POST' }).end();
+        return;
+      }
+
+      // 以下全部需要授權
+      const key = service.authenticate(req.headers.authorization);
+
+      if (path === '/v1/catalog' && req.method === 'GET') {
+        return send(res, 200, service.catalog(key), reqId);
+      }
+
+      if (path === '/v1/invoke' && req.method === 'POST') {
+        const parsed = InvokeRequest.safeParse(await readJson(req));
+        if (!parsed.success) {
+          throw new ServiceError('invalid_request', '請求格式不符', false, parsed.error.issues);
+        }
+        const body = parsed.data;
+        if (body.async) {
+          return send(res, 202, await service.invokeAsync(key, body, { requestId: reqId }), reqId);
+        }
+        const out = await service.invoke(key, body, {
+          idempotencyKey: req.headers[IDEMPOTENCY_HEADER] as string | undefined,
+          requestId: reqId,
+        });
+        // refused 是有效業務結果 → 200，不是 4xx。呼叫端要渲染 violations。
+        return send(res, 200, out, reqId);
+      }
+
+      const runMatch = path.match(/^\/v1\/runs\/([\w-]+)$/);
+      if (runMatch && req.method === 'GET') {
+        const r = await service.getRun(key, runMatch[1]!);
+        return send(res, 200, {
+          contract_version: CONTRACT_VERSION,
+          run_id: r.run_id, decision_id: r.decision_id, status: r.status,
+          agent: r.agent, created_at: r.created_at,
+          feedback_received: r.feedback_received,
+          ...(r.response ? { response: r.response } : {}),
+          ...(r.error ? { error: r.error } : {}),
+        }, reqId);
+      }
+
+      if (path === '/v1/feedback' && req.method === 'POST') {
+        const parsed = FeedbackRequest.safeParse(await readJson(req));
+        if (!parsed.success) {
+          throw new ServiceError('invalid_request', '請求格式不符', false, parsed.error.issues);
+        }
+        return send(res, 200, await service.feedback(key, parsed.data), reqId);
+      }
+
+      throw new ServiceError('unknown_agent', `找不到 ${req.method} ${path}`);
+    } catch (e) {
+      fail(res, e, reqId);
+    }
+  });
+}

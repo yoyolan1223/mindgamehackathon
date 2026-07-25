@@ -1,0 +1,365 @@
+/**
+ * BrainService —— transport-agnostic 核心。
+ *
+ * HTTP、MCP、in-process SDK 都呼叫這一個類別，所以三者行為必然一致。
+ * 想加 gRPC 或訊息佇列，也只是再包一層 transport，不動這裡。
+ *
+ * 這一層負責的事：
+ *   · 租戶授權（key → 可存取的 store 集合）
+ *   · 冪等（同一個 idempotency-key 重送回同一結果，不重跑）
+ *   · 寫入授權（allow_writes 未給 → 直接抽掉寫入工具）
+ *   · run 紀錄與稽核錨點（decision_id）
+ *   · 把 ServiceError 以外的例外收斂成有型別的錯誤
+ */
+import { randomUUID } from 'node:crypto';
+import {
+  CONTRACT_VERSION,
+  ServiceError,
+  type InvokeRequest,
+  type InvokeResponse,
+  type FeedbackRequest,
+  type TenantContext,
+} from './contract.js';
+import { AgentRuntime } from './runtime.js';
+import { AGENTS, listAgents } from './agents.js';
+import { StoreBrain } from './brain.js';
+import type { PosAdapter } from './pos.js';
+import type { AgentId } from './scope.js';
+
+/** 呼叫端憑證。一把 key 對應一個外部系統，並限定可存取的店。 */
+export interface ServiceKey {
+  key: string;
+  /** 呼叫端名稱，寫進稽核紀錄 */
+  caller: string;
+  /** '*' = 全平台（僅限內部服務）；否則明確列出 store id */
+  stores: string[] | '*';
+  /** 這把 key 是否允許寫入 POS。即使請求帶 allow_writes 也要這裡先放行。 */
+  canWrite: boolean;
+}
+
+export interface RunRecord {
+  run_id: string;
+  decision_id: string;
+  store_id: string;
+  user_id: string;
+  agent: AgentId;
+  caller: string;
+  input: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed';
+  response?: InvokeResponse;
+  error?: { code: string; message: string };
+  created_at: string;
+  /** 是否已收到 feedback。用來稽核「哪些整合方沒在回報」。 */
+  feedback_received: boolean;
+}
+
+/** 預設用記憶體實作。正式環境換成 Postgres / Redis 即可（介面刻意極小）。 */
+export interface RunStore {
+  put(r: RunRecord): Promise<void>;
+  get(runId: string): Promise<RunRecord | undefined>;
+  /** 冪等索引 */
+  byIdempotency(key: string): Promise<RunRecord | undefined>;
+  linkIdempotency(key: string, runId: string): Promise<void>;
+  markFeedback(runId: string): Promise<void>;
+}
+
+export class MemoryRunStore implements RunStore {
+  private runs = new Map<string, RunRecord>();
+  private idem = new Map<string, string>();
+  async put(r: RunRecord) { this.runs.set(r.run_id, r); }
+  async get(id: string) { return this.runs.get(id); }
+  async byIdempotency(k: string) {
+    const id = this.idem.get(k);
+    return id ? this.runs.get(id) : undefined;
+  }
+  async linkIdempotency(k: string, runId: string) { this.idem.set(k, runId); }
+  async markFeedback(id: string) {
+    const r = this.runs.get(id);
+    if (r) r.feedback_received = true;
+  }
+}
+
+export interface BrainServiceOptions {
+  pos: PosAdapter;
+  keys: ServiceKey[];
+  runs?: RunStore;
+  xtraceApiKey?: string;
+  /** 每家店的 group id 對照（同店成員共享記憶用）。可省略。 */
+  storeGroups?: Record<string, string>;
+  /** 非同步完成時推送 */
+  onWebhook?: (event: string, payload: unknown) => Promise<void>;
+}
+
+export class BrainService {
+  private runtime: AgentRuntime;
+  private runs: RunStore;
+  private keys: Map<string, ServiceKey>;
+
+  constructor(private opts: BrainServiceOptions) {
+    this.runtime = new AgentRuntime(opts.pos, opts.xtraceApiKey);
+    this.runs = opts.runs ?? new MemoryRunStore();
+    this.keys = new Map(opts.keys.map((k) => [k.key, k]));
+  }
+
+  // ── 授權 ──────────────────────────────────────────────────
+
+  authenticate(rawKey: string | undefined): ServiceKey {
+    if (!rawKey) throw new ServiceError('unauthorized', '缺少 API key');
+    const k = this.keys.get(rawKey.replace(/^Bearer\s+/i, ''));
+    if (!k) throw new ServiceError('unauthorized', 'API key 無效');
+    return k;
+  }
+
+  private authorizeStore(key: ServiceKey, storeId: string) {
+    if (key.stores === '*') return;
+    if (!key.stores.includes(storeId)) {
+      throw new ServiceError(
+        'store_not_authorized',
+        `這把 key 無權存取 store "${storeId}"`,
+      );
+    }
+  }
+
+  // ── 目錄 ──────────────────────────────────────────────────
+
+  catalog(key: ServiceKey) {
+    return {
+      contract_version: CONTRACT_VERSION,
+      agents: listAgents().map((a) => ({
+        id: a.id,
+        name: a.name,
+        purpose: a.purpose,
+        can_write: a.canWrite,
+        suggested_triggers: SUGGESTED_TRIGGERS[a.id] ?? [],
+        roles: AGENT_ROLES[a.id] ?? ['manager'],
+      })),
+      authorized_stores: key.stores,
+    };
+  }
+
+  // ── 呼叫 ──────────────────────────────────────────────────
+
+  async invoke(
+    key: ServiceKey,
+    req: InvokeRequest,
+    meta: { idempotencyKey?: string; requestId: string },
+  ): Promise<InvokeResponse> {
+    this.authorizeStore(key, req.context.store_id);
+
+    const def = AGENTS[req.agent as AgentId];
+    if (!def) throw new ServiceError('unknown_agent', `未知的 agent "${req.agent}"`);
+
+    // 冪等：同一個 key 重送回同一結果，不重跑（避免重複發班表）
+    if (meta.idempotencyKey) {
+      const prior = await this.runs.byIdempotency(meta.idempotencyKey);
+      if (prior) {
+        if (prior.status === 'succeeded' && prior.response) return prior.response;
+        if (prior.status === 'running' || prior.status === 'queued') {
+          throw new ServiceError('idempotency_conflict', '同一個 idempotency-key 的請求仍在執行中', true);
+        }
+      }
+    }
+
+    // 寫入授權：兩道都要過 —— key 允許，且請求明確要求
+    const wantsWrite = req.allow_writes && def.canWrite;
+    if (req.allow_writes && !key.canWrite) {
+      throw new ServiceError('writes_not_allowed', '這把 key 沒有寫入 POS 的權限');
+    }
+
+    const run_id = `run_${randomUUID()}`;
+    const decision_id = `dec_${req.context.store_id}_${req.agent}_${Date.now().toString(36)}`;
+    const rec: RunRecord = {
+      run_id, decision_id,
+      store_id: req.context.store_id,
+      user_id: req.context.user_id,
+      agent: req.agent as AgentId,
+      caller: key.caller,
+      input: req.input,
+      status: 'running',
+      created_at: new Date().toISOString(),
+      feedback_received: false,
+    };
+    await this.runs.put(rec);
+    if (meta.idempotencyKey) await this.runs.linkIdempotency(meta.idempotencyKey, run_id);
+
+    const t0 = Date.now();
+    try {
+      const result = await this.runtime.run({
+        storeId: req.context.store_id,
+        agentId: req.agent,
+        userId: req.context.user_id,
+        role: req.context.role,
+        prompt: this.composePrompt(req),
+        appId: req.context.app,
+        storeGroupId: this.opts.storeGroups?.[req.context.store_id],
+        maxSteps: req.max_steps,
+        // 未授權寫入時直接把寫入工具抽掉 —— 不是靠 prompt 勸阻
+        withoutWrites: !wantsWrite,
+        locale: req.context.locale,
+      });
+
+      // 合規否決是有效業務結果，不是錯誤
+      const refusal = result.toolCalls.find((c) => /publish_|set_prep/.test(c.tool));
+      const compliance = result.compliance;
+      const outcome: InvokeResponse['outcome'] =
+        compliance?.blocked ? 'refused'
+        : result.steps >= (req.max_steps ?? 8) ? 'partial'
+        : 'ok';
+
+      const response: InvokeResponse = {
+        contract_version: CONTRACT_VERSION,
+        run_id, decision_id,
+        agent: req.agent,
+        outcome,
+        output: result.text,
+        fired_directives: result.directivesFired.map((d, i) => ({
+          id: d.id ?? `dir_${i}`,
+          type: (d.type === 'procedure' ? 'procedure' : 'lesson') as 'lesson' | 'procedure',
+          text: d.text ?? '',
+          on_tool: d.tool,
+        })),
+        ...(compliance ? { compliance } : {}),
+        tool_calls: result.toolCalls,
+        steps: result.steps,
+        feedback_required: true,
+        usage: {
+          input_tokens: (result.usage as any)?.inputTokens,
+          output_tokens: (result.usage as any)?.outputTokens,
+          latency_ms: Date.now() - t0,
+        },
+      };
+
+      rec.status = 'succeeded';
+      rec.response = response;
+      await this.runs.put(rec);
+      void refusal; // 保留給後續稽核用
+      return response;
+    } catch (e) {
+      rec.status = 'failed';
+      rec.error = { code: 'internal', message: (e as Error).message };
+      await this.runs.put(rec);
+      if (e instanceof ServiceError) throw e;
+      throw this.classify(e as Error);
+    }
+  }
+
+  /** 非同步：立即回 run_id，背景跑完推 webhook。 */
+  async invokeAsync(key: ServiceKey, req: InvokeRequest, meta: { requestId: string }) {
+    this.authorizeStore(key, req.context.store_id);
+    const run_id = `run_${randomUUID()}`;
+    await this.runs.put({
+      run_id,
+      decision_id: `dec_${req.context.store_id}_${req.agent}_${Date.now().toString(36)}`,
+      store_id: req.context.store_id, user_id: req.context.user_id,
+      agent: req.agent as AgentId, caller: key.caller, input: req.input,
+      status: 'queued', created_at: new Date().toISOString(), feedback_received: false,
+    });
+
+    // 故意不 await：立刻回應呼叫端
+    void (async () => {
+      try {
+        const r = await this.invoke(key, { ...req, async: false }, { requestId: meta.requestId });
+        const rec = await this.runs.get(run_id);
+        if (rec) { rec.status = 'succeeded'; rec.response = r; await this.runs.put(rec); }
+        await this.opts.onWebhook?.('run.completed', { run_id, store_id: req.context.store_id, data: r });
+      } catch (e) {
+        const rec = await this.runs.get(run_id);
+        if (rec) { rec.status = 'failed'; rec.error = { code: 'internal', message: (e as Error).message }; await this.runs.put(rec); }
+        await this.opts.onWebhook?.('run.failed', { run_id, store_id: req.context.store_id, error: (e as Error).message });
+      }
+    })();
+
+    return { contract_version: CONTRACT_VERSION, run_id, status: 'queued' as const, poll_url: `/v1/runs/${run_id}` };
+  }
+
+  async getRun(key: ServiceKey, runId: string) {
+    const r = await this.runs.get(runId);
+    if (!r) throw new ServiceError('run_not_found', `找不到 run "${runId}"`);
+    this.authorizeStore(key, r.store_id);
+    return r;
+  }
+
+  // ── 回饋迴路 ──────────────────────────────────────────────
+
+  async feedback(key: ServiceKey, req: FeedbackRequest) {
+    this.authorizeStore(key, req.context.store_id);
+    const run = await this.runs.get(req.run_id);
+    if (!run) throw new ServiceError('run_not_found', `找不到 run "${req.run_id}"`);
+
+    const brain = new StoreBrain({
+      storeId: req.context.store_id,
+      storeGroupId: this.opts.storeGroups?.[req.context.store_id],
+      apiKey: this.opts.xtraceApiKey,
+    });
+
+    // expired 也要記 —— 建議沒被看見本身就是訊號
+    const job = await brain.recordOutcome({
+      userId: req.context.user_id,
+      convId: `fb-${req.run_id}`,
+      agentId: run.agent,
+      decision: run.input,
+      recommended: run.response?.output?.slice(0, 500) ?? '(未取得)',
+      disposition: req.disposition === 'expired' ? 'rejected' : req.disposition,
+      actual: req.actual,
+      reason: req.reason,
+      result: req.result,
+    });
+
+    await this.runs.markFeedback(req.run_id);
+    return {
+      contract_version: CONTRACT_VERSION,
+      run_id: req.run_id,
+      accepted: true,
+      ingest_job_id: job.id,
+      directives_expected: req.disposition !== 'adopted' && Boolean(req.reason),
+    };
+  }
+
+  /** 稽核：哪些整合方沒在回報 feedback。沒有回報的整合等於不會學習。 */
+  async feedbackHealth(_key: ServiceKey) {
+    return { note: '正式環境請在 RunStore 實作聚合查詢（依 caller 統計 feedback_received 比例）' };
+  }
+
+  // ── 內部 ──────────────────────────────────────────────────
+
+  private composePrompt(req: InvokeRequest) {
+    if (!req.params || !Object.keys(req.params).length) return req.input;
+    const p = Object.entries(req.params).map(([k, v]) => `${k}=${v}`).join(', ');
+    // params 明確帶入，讓 tripwire 有穩定 handle 可錨
+    return `${req.input}\n\n已知參數：${p}`;
+  }
+
+  private classify(e: Error): ServiceError {
+    const m = e.message.toLowerCase();
+    if (m.includes('pos ')) return new ServiceError('upstream_pos_error', e.message, true);
+    if (m.includes('timeout') || m.includes('etimedout')) return new ServiceError('timeout', e.message, true);
+    if (m.includes('rate') && m.includes('limit')) return new ServiceError('rate_limited', e.message, true);
+    if (m.includes('anthropic') || m.includes('model')) return new ServiceError('upstream_model_error', e.message, true);
+    if (m.includes('xtrace') || m.includes('memory')) return new ServiceError('upstream_memory_error', e.message, true);
+    return new ServiceError('internal', e.message, false);
+  }
+}
+
+// ── 給整合方的參考資訊 ──────────────────────────────────────
+
+const SUGGESTED_TRIGGERS: Partial<Record<AgentId, string[]>> = {
+  demand: ['每日 06:00 批次', '班表編輯畫面開啟時'],
+  labor: ['排班畫面開啟時', '每週三產生下週班表', '當日 15:00 檢查晚班'],
+  supply: ['每日打烊前產生隔日備料表', '進貨單建立時'],
+  menu: ['每月 1 日', '食材成本更新後', '老闆開啟報表頁'],
+  channel: ['每月 1 日', '外送佔比週變動超過 5 個百分點'],
+  floorguide: ['POS 開桌時', '出單前', '新員工上班第一週每張單'],
+  diagnostic: ['毛利週變動超過 2 個百分點', '評分下降', '老闆主動詢問'],
+  compliance: ['每日打卡資料同步後', '班表發布前（強制）'],
+};
+
+const AGENT_ROLES: Partial<Record<AgentId, Array<'owner' | 'manager' | 'staff'>>> = {
+  demand: ['owner', 'manager'],
+  labor: ['owner', 'manager'],
+  supply: ['manager'],
+  menu: ['owner', 'manager'],
+  channel: ['owner'],
+  floorguide: ['staff'],
+  diagnostic: ['owner', 'manager'],
+  compliance: ['owner', 'manager'],
+};

@@ -1,0 +1,10 @@
+.env
+.env.*
+!.env.example
+node_modules/
+
+# group id 是存取邊界，等同機密
+.store.json
+
+# 稽核與日誌
+*.log

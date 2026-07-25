@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MenuSifu 決策大腦</title>
+<style>
+  :root{
+    --bg:#fbfaf8; --panel:#fff; --ink:#17150f; --dim:#6b6558; --line:#e5e0d6;
+    --accent:#b4531f; --accent-soft:#fdf2ea; --ok:#2f6b3d; --warn:#8a6d1f;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+  }
+  @media (prefers-color-scheme:dark){
+    :root{ --bg:#14130f; --panel:#1c1a16; --ink:#f0ece3; --dim:#9b9488; --line:#2e2b24;
+           --accent:#e0895a; --accent-soft:#2a1d14; --ok:#7cb98c; --warn:#d4b768; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:15px/1.65 "Noto Sans TC",-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;}
+  .wrap{max-width:1100px;margin:0 auto;padding:28px 20px 80px}
+  header{display:flex;flex-wrap:wrap;gap:12px;align-items:baseline;justify-content:space-between;
+    padding-bottom:16px;border-bottom:1px solid var(--line);margin-bottom:24px}
+  h1{font-size:19px;margin:0;letter-spacing:.01em}
+  .meta{font:12px/1.5 var(--mono);color:var(--dim)}
+  .grid{display:grid;grid-template-columns:minmax(0,340px) minmax(0,1fr);gap:22px}
+  @media (max-width:820px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+  .card h2{font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--dim);
+    margin:0 0 14px}
+  label{display:block;font-size:12px;color:var(--dim);margin:12px 0 5px}
+  select,input,textarea,button{font-family:inherit;font-size:14px;width:100%;
+    background:var(--bg);color:var(--ink);border:1px solid var(--line);
+    border-radius:7px;padding:9px 10px}
+  textarea{min-height:74px;resize:vertical;line-height:1.6}
+  .roles{display:flex;gap:6px}
+  .roles button{flex:1;cursor:pointer;padding:9px 4px;font-size:13px}
+  .roles button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+  .go{margin-top:18px;cursor:pointer;background:var(--accent);border-color:var(--accent);
+    color:#fff;font-weight:600;padding:11px}
+  .go.secondary{background:transparent;color:var(--accent)}
+  .go:disabled{opacity:.5;cursor:wait}
+  .hint{font-size:12px;color:var(--dim);margin-top:8px;line-height:1.55}
+  .sym{font:12px/1.5 var(--mono);color:var(--accent);background:var(--accent-soft);
+    padding:2px 6px;border-radius:4px;display:inline-block;word-break:break-all}
+  .d{border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:0 7px 7px 0;
+    padding:12px 14px;margin-bottom:10px;background:var(--bg)}
+  .d .t{font:11px/1 var(--mono);letter-spacing:.08em;color:var(--accent);margin-bottom:7px}
+  .d .x{white-space:pre-wrap;font-size:14px}
+  .empty{color:var(--dim);font-size:14px;padding:22px;text-align:center;border:1px dashed var(--line);
+    border-radius:8px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+  .chip{font:11px/1 var(--mono);border:1px solid var(--line);border-radius:20px;
+    padding:6px 11px;color:var(--dim)}
+  .chip b{color:var(--ink);font-weight:600}
+  .asym{font-size:12.5px;line-height:1.6;padding:11px 13px;border-radius:7px;
+    background:var(--accent-soft);margin-top:12px}
+  .asym b{color:var(--accent)}
+  details{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}
+  summary{cursor:pointer;font-size:12px;color:var(--dim)}
+  pre{font:11.5px/1.6 var(--mono);white-space:pre-wrap;color:var(--dim);
+    max-height:280px;overflow:auto;margin:10px 0 0}
+  .flash{font-size:13px;padding:10px 13px;border-radius:7px;margin-bottom:14px}
+  .flash.ok{background:var(--accent-soft);color:var(--ok)}
+  .flash.err{background:#fdeaea;color:#a33}
+  @media (prefers-color-scheme:dark){.flash.err{background:#2c1717}}
+  .loop{font-size:12.5px;color:var(--dim);line-height:1.7;margin-top:14px;
+    padding-top:12px;border-top:1px dashed var(--line)}
+  .loop b{color:var(--ink)}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>MenuSifu 決策大腦 <span style="color:var(--dim);font-weight:400">· 回饋迴路示範</span></h1>
+    <div class="meta" id="meta">載入中…</div>
+  </header>
+
+  <div class="grid">
+    <!-- 左：設定 -->
+    <div class="card">
+      <h2>決策設定</h2>
+
+      <label>視角（同一個結論，三種呈現）</label>
+      <div class="roles" id="roles">
+        <button data-r="owner">老闆</button>
+        <button data-r="manager" aria-pressed="true">經理</button>
+        <button data-r="staff">員工</button>
+      </div>
+
+      <label>決策</label>
+      <select id="dec"></select>
+
+      <div id="inputs"></div>
+
+      <label>操作者 ID</label>
+      <input id="user" value="mgr-alice">
+
+      <button class="go" id="btnHot">① 取得建議（熱路徑 · 不計費）</button>
+      <div class="hint" id="symHint"></div>
+
+      <div class="asym" id="asym"></div>
+
+      <div class="loop">
+        <b>怎麼看出迴路成立：</b>先按 ①（第一次可能是空的）→ 在右邊記錄一次「不採納」並寫下理由 → 再按 ①，你的理由會變成系統主動端出來的規則。
+      </div>
+    </div>
+
+    <!-- 右：結果 -->
+    <div class="card">
+      <h2>召回的在地規則</h2>
+      <div id="flash"></div>
+      <div class="row" id="chips"></div>
+      <div id="out"><div class="empty">按左邊的「取得建議」開始</div></div>
+
+      <details id="traceBox" style="display:none">
+        <summary>看送進去的符號錨定軌跡（為什麼要這樣寫）</summary>
+        <pre id="trace"></pre>
+      </details>
+
+      <h2 style="margin-top:26px">② 記錄結果（回饋迴路）</h2>
+      <label>系統建議了什麼</label>
+      <input id="rec" placeholder="前場排 4 人">
+      <label>處置</label>
+      <select id="disp">
+        <option value="rejected">不採納 —— 最有價值的訊號</option>
+        <option value="adjusted">有調整</option>
+        <option value="adopted">照建議採納</option>
+      </select>
+      <label>你實際怎麼做</label>
+      <input id="act" placeholder="前場排 5 人">
+      <label>為什麼（用你自己的話，這句會變成高固著度規則）</label>
+      <textarea id="why" placeholder="週五晚上隔壁 Nvidia 園區下班車流會塞到 20:30，客人到得晚但一次湧進來，模型看的是平均分布，實際是尖峰壓縮。"></textarea>
+      <label>結果（可留空）</label>
+      <input id="res" placeholder="當晚翻桌率正常，無客訴">
+      <button class="go secondary" id="btnLearn">寫回大腦</button>
+    </div>
+  </div>
+</div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+let DEC = [], role = 'manager', nonce = 0;
+
+const flash = (msg, kind='ok') => {
+  $('#flash').innerHTML = `<div class="flash ${kind}">${msg}</div>`;
+  if (kind==='ok') setTimeout(()=>{ $('#flash').innerHTML=''; }, 6000);
+};
+
+async function boot(){
+  const r = await (await fetch('/api/decisions')).json();
+  DEC = r.decisions;
+  $('#meta').textContent = `store ${r.storeId} · ${r.groupId}`;
+  $('#dec').innerHTML = DEC.map(d=>`<option value="${d.key}">${d.question}</option>`).join('');
+  renderDec();
+}
+
+function cur(){ return DEC.find(d=>d.key===$('#dec').value); }
+
+function renderDec(){
+  const d = cur(); if(!d) return;
+  $('#inputs').innerHTML = d.inputs.map(i=>
+    `<label>${i.label}</label><input data-in="${i.name}" placeholder="${i.placeholder}" value="${i.placeholder}">`
+  ).join('');
+  $('#symHint').innerHTML =
+    `tripwire 符號：<span class="sym">${d.tool}</span><br>` +
+    `真正命中的是 args 裡的穩定識別符，不是 tool 名稱。這些值改了就撈不到既有規則。`;
+  const a = d.asymmetry;
+  const dir = a.direction==='under' ? '偏保守（寧多不少）'
+            : a.direction==='over'  ? '偏積極（寧少不多）' : '中性';
+  $('#asym').innerHTML = `<b>不對稱偏誤：${dir}</b><br>${a.why}` +
+    `<br><br><b>守門（Axiom，不可繞過）</b><br>· ${d.guardrails.join('<br>· ')}`;
+}
+
+function inputs(){
+  const o = {};
+  document.querySelectorAll('[data-in]').forEach(el=> o[el.dataset.in]=el.value);
+  return o;
+}
+
+$('#roles').onclick = (e)=>{
+  const b = e.target.closest('button'); if(!b) return;
+  role = b.dataset.r;
+  document.querySelectorAll('#roles button').forEach(x=>x.setAttribute('aria-pressed', x===b));
+};
+$('#dec').onchange = renderDec;
+
+$('#btnHot').onclick = async () => {
+  const btn = $('#btnHot'); btn.disabled = true; btn.textContent='撈取中…';
+  try{
+    const r = await (await fetch('/api/hot',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({decisionKey:$('#dec').value, inputs:inputs(), userId:$('#user').value, role})
+    })).json();
+    if(r.error) throw new Error(r.error);
+
+    $('#chips').innerHTML =
+      `<span class="chip">延遲 <b>${r.ms}ms</b></span>` +
+      `<span class="chip">全店 <b>${r.storeWideCount}</b></span>` +
+      `<span class="chip">個人 <b>${r.personalCount}</b></span>` +
+      `<span class="chip">計費 <b>否</b></span>`;
+
+    if(!r.directives.length){
+      $('#out').innerHTML = `<div class="empty">這個決策還沒有在地規則。<br>
+        去下面記錄一次結果，然後再回來按 ①。</div>`;
+    } else {
+      const rv = r.roleView;
+      $('#out').innerHTML =
+        (rv ? `<div class="d" style="border-left-color:var(--ok)">
+                 <div class="t">${role.toUpperCase()} 視角 · ${rv.tone}</div>
+                 <div class="x"><b>${rv.headline}</b>\n${rv.detail}</div></div>` : '') +
+        r.directives.map(x=>`<div class="d"><div class="t">${(x.type||'?').toUpperCase()}</div>
+          <div class="x">${(x.text||'').replace(/</g,'&lt;')}</div></div>`).join('');
+    }
+  }catch(e){ flash('撈取失敗：'+e.message,'err'); }
+  finally{ btn.disabled=false; btn.textContent='① 取得建議（熱路徑 · 不計費）'; }
+};
+
+$('#btnLearn').onclick = async () => {
+  const btn = $('#btnLearn'); btn.disabled = true; btn.textContent='寫入中（抽取需要幾秒）…';
+  try{
+    const r = await (await fetch('/api/learn',{method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({decisionKey:$('#dec').value, inputs:inputs(), userId:$('#user').value,
+        recommended:$('#rec').value, disposition:$('#disp').value, actual:$('#act').value,
+        reason:$('#why').value, result:$('#res').value, nonce:++nonce})
+    })).json();
+    if(r.error) throw new Error(r.error);
+    $('#traceBox').style.display='block';
+    $('#trace').textContent = r.trace.map(m=>`[${m.role}]\n${m.content}`).join('\n\n');
+    flash(`已寫入（${r.status}）· 建立 ${r.created.length} 筆記憶。<br>
+      <span style="color:var(--dim)">${r.note}</span><br>
+      <b>現在回去按 ① 看看你的理由是不是被端出來了。</b>`);
+  }catch(e){ flash('寫入失敗：'+e.message,'err'); }
+  finally{ btn.disabled=false; btn.textContent='寫回大腦'; }
+};
+
+boot();
+</script>
+</body>
+</html>
