@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Decision Brain — Operator Console</title>
+<title>MenuTrace — Operator Console</title>
 <style>
   /* ── Tokens ────────────────────────────────────────────────
      Brand amber is taken from the MenuSifu mark. Semantic colours
@@ -235,7 +235,7 @@
 <div id="app">
   <header class="top">
     <span class="mark" aria-hidden="true"></span>
-    <span class="wordmark">Decision Brain <span>/ operator console</span></span>
+    <span class="wordmark">MenuTrace <span>/ operator console</span></span>
     <span class="pill juris" id="storePill">—</span>
     <span class="sp"></span>
     <span class="pill" id="posPill">—</span>
@@ -424,7 +424,7 @@ async function api(path, opts = {}) {
 function fatal(msg) {
   document.querySelector('main').innerHTML =
     `<div class="card"><div class="body"><div class="outcome err"><span>⚠</span>
-     <span><b>Cannot reach the brain</b>${esc(msg)}</span></div></div></div>`;
+     <span><b>Cannot reach MenuTrace</b>${esc(msg)}</span></div></div></div>`;
 }
 
 async function boot() {

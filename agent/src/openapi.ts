@@ -15,7 +15,7 @@ export function openApiSpec() {
   return {
     openapi: '3.1.0',
     info: {
-      title: 'MenuSifu Decision Brain API',
+      title: 'MenuTrace API',
       version: CONTRACT_VERSION,
       description:
         '亞洲餐廳決策 agent。嵌入任何系統使用。\n\n' +

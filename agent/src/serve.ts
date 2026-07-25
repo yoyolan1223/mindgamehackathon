@@ -25,7 +25,7 @@ const { service, config } = buildApp(
 );
 
 createHttpApi(service, { consoleToken: config.consoleToken }).listen(PORT, () => {
-  console.log(`\n\u25b8 MenuSifu Decision Brain API  http://localhost:${PORT}`);
+  console.log(`\n\u25b8 MenuTrace API  http://localhost:${PORT}`);
   console.log(`  HTTP   GET  /v1/catalog \u00b7 POST /v1/invoke \u00b7 POST /v1/feedback`);
   console.log(`  MCP    POST /mcp`);
   console.log(`  Snap   GET  /v1/stores/${config.storeId}/snapshot`);

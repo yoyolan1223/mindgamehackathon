@@ -118,7 +118,7 @@ async function dispatch(service: BrainService, key: ServiceKey, msg: Json) {
       return rpcOk(id, {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: { name: 'MenuSifu Decision Brain', version: CONTRACT_VERSION },
+        serverInfo: { name: 'MenuTrace', version: CONTRACT_VERSION },
         instructions:
           '亞洲餐廳決策 agent。每個 ask_* 是一個決策領域。\n' +
           '角色（owner/manager/staff）是視角，不是不同的 agent —— 同一個結論會依 role 調整顆粒度。\n' +
