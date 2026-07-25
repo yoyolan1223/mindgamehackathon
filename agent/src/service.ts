@@ -236,9 +236,9 @@ export class BrainService {
   // ── 授權 ──────────────────────────────────────────────────
 
   authenticate(rawKey: string | undefined): ServiceKey {
-    if (!rawKey) throw new ServiceError('unauthorized', '缺少 API key');
+    if (!rawKey) throw new ServiceError('unauthorized', 'Missing API key');
     const k = this.keys.get(rawKey.replace(/^Bearer\s+/i, ''));
-    if (!k) throw new ServiceError('unauthorized', 'API key 無效');
+    if (!k) throw new ServiceError('unauthorized', 'Invalid API key');
     return k;
   }
 
@@ -247,7 +247,7 @@ export class BrainService {
     if (!key.stores.includes(storeId)) {
       throw new ServiceError(
         'store_not_authorized',
-        `這把 key 無權存取 store "${storeId}"`,
+        `This key is not authorised for store "${storeId}"`,
       );
     }
   }
@@ -280,7 +280,7 @@ export class BrainService {
 
     const rest = await pos.getRestaurant(storeId);
     const j = inferJurisdiction(rest.city);
-    if (!j) throw new ServiceError('internal', `無法從 "${rest.city}" 推導管轄地`);
+    if (!j) throw new ServiceError('internal', `Could not infer a jurisdiction from "${rest.city}"`);
 
     const [buckets, timings, channels, actuals, inv, fb] = await Promise.all([
       pos.getSalesBuckets(storeId, from, to),
@@ -382,7 +382,7 @@ export class BrainService {
     this.authorizeStore(key, req.context.store_id);
 
     const def = AGENTS[req.agent as AgentId];
-    if (!def) throw new ServiceError('unknown_agent', `未知的 agent "${req.agent}"`);
+    if (!def) throw new ServiceError('unknown_agent', `Unknown agent "${req.agent}"`);
 
     // 冪等：同一個 key 重送回同一結果，不重跑（避免重複發班表）
     if (meta.idempotencyKey) {
@@ -390,7 +390,7 @@ export class BrainService {
       if (prior) {
         if (prior.status === 'succeeded' && prior.response) return prior.response;
         if (prior.status === 'running' || prior.status === 'queued') {
-          throw new ServiceError('idempotency_conflict', '同一個 idempotency-key 的請求仍在執行中', true);
+          throw new ServiceError('idempotency_conflict', 'A request with this idempotency key is still running', true);
         }
       }
     }
@@ -398,7 +398,7 @@ export class BrainService {
     // 寫入授權：兩道都要過 —— key 允許，且請求明確要求
     const wantsWrite = req.allow_writes && def.canWrite;
     if (req.allow_writes && !key.canWrite) {
-      throw new ServiceError('writes_not_allowed', '這把 key 沒有寫入 POS 的權限');
+      throw new ServiceError('writes_not_allowed', 'This key is not permitted to write back to the POS');
     }
 
     const run_id = `run_${randomUUID()}`;
@@ -513,7 +513,7 @@ export class BrainService {
 
   async getRun(key: ServiceKey, runId: string) {
     const r = await this.runs.get(runId);
-    if (!r) throw new ServiceError('run_not_found', `找不到 run "${runId}"`);
+    if (!r) throw new ServiceError('run_not_found', `Run "${runId}" not found`);
     this.authorizeStore(key, r.store_id);
     return r;
   }
@@ -523,7 +523,7 @@ export class BrainService {
   async feedback(key: ServiceKey, req: FeedbackRequest) {
     this.authorizeStore(key, req.context.store_id);
     const run = await this.runs.get(req.run_id);
-    if (!run) throw new ServiceError('run_not_found', `找不到 run "${req.run_id}"`);
+    if (!run) throw new ServiceError('run_not_found', `Run "${req.run_id}" not found`);
 
     const brain = new StoreBrain({
       storeId: req.context.store_id,
@@ -564,7 +564,7 @@ export class BrainService {
 
   /** 稽核：哪些整合方沒在回報 feedback。沒有回報的整合等於不會學習。 */
   async feedbackHealth(_key: ServiceKey) {
-    return { note: '正式環境請在 RunStore 實作聚合查詢（依 caller 統計 feedback_received 比例）' };
+    return { note: 'Implement an aggregate query in RunStore for production (feedback_received rate by caller)' };
   }
 
   // ── 內部 ──────────────────────────────────────────────────

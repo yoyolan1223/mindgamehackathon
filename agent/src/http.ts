@@ -68,13 +68,13 @@ const readJson = (req: IncomingMessage) =>
     const chunks: Buffer[] = [];
     req.on('data', (c: Buffer) => {
       size += c.length;
-      if (size > MAX_BODY) { reject(new ServiceError('invalid_request', 'body 過大')); req.destroy(); return; }
+      if (size > MAX_BODY) { reject(new ServiceError('invalid_request', 'Request body too large')); req.destroy(); return; }
       chunks.push(c);
     });
     req.on('end', () => {
       if (!chunks.length) return resolve({});
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
-      catch { reject(new ServiceError('invalid_request', 'body 不是合法 JSON')); }
+      catch { reject(new ServiceError('invalid_request', 'Request body is not valid JSON')); }
     });
     req.on('error', reject);
   });
@@ -174,7 +174,7 @@ export function createRequestHandler(service: BrainService, bootstrap?: { consol
       if (path === '/v1/invoke' && req.method === 'POST') {
         const parsed = InvokeRequest.safeParse(await readJson(req));
         if (!parsed.success) {
-          throw new ServiceError('invalid_request', '請求格式不符', false, parsed.error.issues);
+          throw new ServiceError('invalid_request', 'Request does not match the schema', false, parsed.error.issues);
         }
         const body = parsed.data;
         if (body.async) {
@@ -204,12 +204,12 @@ export function createRequestHandler(service: BrainService, bootstrap?: { consol
       if (path === '/v1/feedback' && req.method === 'POST') {
         const parsed = FeedbackRequest.safeParse(await readJson(req));
         if (!parsed.success) {
-          throw new ServiceError('invalid_request', '請求格式不符', false, parsed.error.issues);
+          throw new ServiceError('invalid_request', 'Request does not match the schema', false, parsed.error.issues);
         }
         return send(res, 200, await service.feedback(key, parsed.data), reqId);
       }
 
-      throw new ServiceError('unknown_agent', `找不到 ${req.method} ${path}`);
+      throw new ServiceError('unknown_agent', `No route for ${req.method} ${path}`);
     } catch (e) {
       fail(res, e, reqId);
     }

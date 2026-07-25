@@ -15,7 +15,7 @@
  *   STORE_GROUP_ID      XTrace group id（存取邊界，當機密處理）
  *   KV_REST_API_URL/TOKEN 或 UPSTASH_REDIS_REST_URL/TOKEN → 持久化 run 紀錄
  */
-import { randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { BrainService, MemoryRunStore, type ServiceKey, type RunStore } from './service.js';
 import { KvRunStore, resolveKvConfig } from './runstore-kv.js';
 import { resolveSettingsStore, FileSettingsStore, type SettingsStore } from './settings.js';
@@ -95,7 +95,14 @@ export function buildApp(opts: { runStore?: RunStore; settingsStore?: SettingsSt
   ];
 
   const consoleEnabled = process.env.CONSOLE_ENABLED !== '0';
-  const consoleToken = consoleEnabled ? `con_${randomUUID().replace(/-/g, '')}` : undefined;
+  // ⚠ 必須是決定性的。原本用 randomUUID，serverless 每次冷啟動就換一把，
+  // 已載入的頁面 token 立刻失效 → 使用者看到 "Invalid API key"。
+  // 從服務 key 推導：跨實例、跨冷啟動都一致，且不知道服務 key 就推不出來。
+  const consoleToken = consoleEnabled
+    ? 'con_' + createHash('sha256')
+        .update(`console:${storeId}:${process.env.BRAIN_KEY_POS ?? 'demo_pos_key'}`)
+        .digest('hex').slice(0, 32)
+    : undefined;
   if (consoleToken) {
     keys.push({ key: consoleToken, caller: 'operator-console', stores: [storeId], canWrite: true });
   }

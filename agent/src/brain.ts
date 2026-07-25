@@ -38,7 +38,7 @@ export class StoreBrain {
 
   constructor(opts: StoreBrainOptions) {
     const apiKey = opts.apiKey ?? process.env.XTRACE_API_KEY;
-    if (!apiKey) throw new Error('缺少 XTRACE_API_KEY（app.xtrace.ai → Settings → API Keys，格式 xtk_…）');
+    if (!apiKey) throw new Error('Missing XTRACE_API_KEY');
     this.client = new MemoryClient({ apiKey });
     this.storeId = opts.storeId;
     this.ns = storeNamespace(opts.storeId);

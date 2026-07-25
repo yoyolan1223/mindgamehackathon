@@ -109,8 +109,9 @@ export class AgentRuntime {
     const j = inferJurisdiction(r.city);
     if (!j) {
       throw new Error(
-        `無法從城市 "${r.city}" 推導管轄地。工時規則因州而異（加州每日加班 vs 紐約週加班），` +
-        `套錯會給出錯誤建議 —— 請在 compliance.ts 的 inferJurisdiction 補上這個地區。`,
+        `Could not infer a jurisdiction from city "${r.city}". Wage-and-hour rules differ by state ` +
+        `(California triggers overtime daily, New York weekly), so applying the wrong set produces ` +
+        `wrong advice. Add this region to inferJurisdiction in compliance.ts.`,
       );
     }
     this.jurisdictions.set(storeId, j);
@@ -121,7 +122,7 @@ export class AgentRuntime {
     private pos: PosAdapter,
     apiKey = process.env.XTRACE_API_KEY,
   ) {
-    if (!apiKey) throw new Error('缺少 XTRACE_API_KEY');
+    if (!apiKey) throw new Error('Missing XTRACE_API_KEY');
     this.mem = new MemoryClient({ apiKey });
   }
 
@@ -170,7 +171,7 @@ export class AgentRuntime {
     let compliance: RunResult['compliance'];
 
     const res = await generateText({
-      model: anthropic(o.model ?? 'claude-opus-5'),
+      model: anthropic(o.model ?? 'claude-sonnet-5'),
       system: `${def.instructions}
 
 當前情境：store=${o.storeId}，操作者=${o.userId}，視角=${o.role}。
@@ -232,7 +233,7 @@ ${renderPrioritiesForPrompt(o.priorities, o.role)}
       ingestJobId = job.id;
     } catch (e) {
       // 記憶寫入失敗不該讓決策失敗
-      console.warn('[runtime] ingest 失敗（不影響本次決策）:', (e as Error).message);
+      console.warn('[runtime] memory ingest failed (this decision is unaffected):', (e as Error).message);
     }
 
     return {
