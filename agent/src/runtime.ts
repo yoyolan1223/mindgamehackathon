@@ -182,7 +182,7 @@ ${o.withoutWrites ? '你目前沒有寫入 POS 的權限，只能提出建議讓
 · staff   → 執行（秒／分）。只給下一步一個動作，不提營收與成本。`,
       prompt: o.prompt,
       tools,
-      stopWhen: stepCountIs(o.maxSteps ?? 8),
+      stopWhen: stepCountIs(o.maxSteps ?? 6),
       onStepFinish: ({ toolCalls: tc, toolResults }) => {
         tc.forEach((c: any) => toolCalls.push({ tool: c.toolName, args: c.input }));
         for (const r of (toolResults ?? []) as any[]) {

@@ -15,6 +15,8 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import {
   CONTRACT_VERSION, InvokeRequest, FeedbackRequest, ServiceError,
@@ -25,6 +27,40 @@ import { openApiSpec } from './openapi.js';
 import { handleMcp } from './mcp.js';
 
 const MAX_BODY = 1_000_000;
+
+/**
+ * 找 console.html。
+ * bundler 打包後相對於 import.meta.url 的路徑會變，所以逐一試候選位置，
+ * 並在真的找不到時回一個看得懂的訊息，而不是 500。
+ */
+let consoleHtml: string | undefined;
+async function loadConsole(): Promise<string> {
+  if (consoleHtml) return consoleHtml;
+  const here = new URL('.', import.meta.url).pathname;
+  const candidates = [
+    new URL('../public/console.html', import.meta.url).pathname,
+    join(here, 'public/console.html'),
+    join(here, '../public/console.html'),
+    join(process.cwd(), 'public/console.html'),
+    join(process.cwd(), 'agent/public/console.html'),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) {
+      consoleHtml = await readFile(c, 'utf8');
+      return consoleHtml;
+    }
+  }
+  return `<!doctype html><meta charset="utf-8"><title>Decision Brain</title>
+<body style="font:15px system-ui;max-width:36rem;margin:15vh auto;padding:0 1.5rem">
+<h1 style="font-size:19px">Console asset not bundled</h1>
+<p>The API is running — <code>/v1/catalog</code>, <code>/v1/invoke</code> and
+<code>/mcp</code> all work. Only this static page is missing from the deployment
+bundle.</p>
+<p>Fix: keep <code>public/**</code> in <code>vercel.json</code> →
+<code>functions["api/index.ts"].includeFiles</code>.</p>
+<p>Searched:<br><code style="font-size:12px">${candidates.join('<br>')}</code></p>
+</body>`;
+}
 
 const readJson = (req: IncomingMessage) =>
   new Promise<unknown>((resolve, reject) => {
@@ -43,7 +79,12 @@ const readJson = (req: IncomingMessage) =>
     req.on('error', reject);
   });
 
-export function createHttpApi(service: BrainService) {
+/**
+ * 可重用的 request handler。
+ * 本機用 createHttpApi 包成 server；Vercel 上由 api/index.ts 直接當 function 用。
+ * 兩邊共用同一份路由，所以行為不會分歧。
+ */
+export function createRequestHandler(service: BrainService) {
   const send = (res: ServerResponse, code: number, body: unknown, reqId: string) => {
     res.writeHead(code, {
       'content-type': 'application/json; charset=utf-8',
@@ -66,7 +107,7 @@ export function createHttpApi(service: BrainService) {
     }, reqId);
   };
 
-  return createServer(async (req, res) => {
+  return async (req: IncomingMessage, res: ServerResponse) => {
     const reqId = (req.headers[REQUEST_ID_HEADER] as string) || randomUUID();
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -74,7 +115,7 @@ export function createHttpApi(service: BrainService) {
     try {
       // Operator console（靜態頁；它自己會向使用者要 service key）
       if ((path === '/' || path === '/console') && req.method === 'GET') {
-        const html = await readFile(new URL('../public/console.html', import.meta.url), 'utf8');
+        const html = await loadConsole();
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         return void res.end(html);
       }
@@ -151,5 +192,10 @@ export function createHttpApi(service: BrainService) {
     } catch (e) {
       fail(res, e, reqId);
     }
-  });
+  };
+}
+
+/** 本機開發用：把 handler 包成一個真的 HTTP server。 */
+export function createHttpApi(service: BrainService) {
+  return createServer(createRequestHandler(service));
 }

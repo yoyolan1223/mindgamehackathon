@@ -9,3 +9,4 @@ node_modules/
 # 稽核與日誌
 *.log
 .runs.json
+.vercel

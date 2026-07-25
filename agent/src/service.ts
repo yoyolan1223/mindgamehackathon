@@ -137,6 +137,10 @@ export interface BrainServiceOptions {
   storeGroups?: Record<string, string>;
   /** 非同步完成時推送 */
   onWebhook?: (event: string, payload: unknown) => Promise<void>;
+  /** 預設模型。serverless 有執行時限，故可用環境變數壓低成本與延遲。 */
+  defaultModel?: string;
+  /** 預設步數上限 */
+  defaultMaxSteps?: number;
 }
 
 export class BrainService {
@@ -344,7 +348,8 @@ export class BrainService {
         prompt: this.composePrompt(req),
         appId: req.context.app,
         storeGroupId: this.opts.storeGroups?.[req.context.store_id],
-        maxSteps: req.max_steps,
+        maxSteps: req.max_steps ?? this.opts.defaultMaxSteps,
+        model: this.opts.defaultModel,
         // 未授權寫入時直接把寫入工具抽掉 —— 不是靠 prompt 勸阻
         withoutWrites: !wantsWrite,
         locale: req.context.locale,
